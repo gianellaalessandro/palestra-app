@@ -5,6 +5,7 @@ export default function AuthGate({ children }) {
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [debugMsg, setDebugMsg] = useState('');
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -26,14 +27,20 @@ export default function AuthGate({ children }) {
   }, []);
 
   const loadProfile = async (userId) => {
-    setLoading(true);
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .single();
-    if (error) console.error('Profile load error:', error);
-    setProfile(data);
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) {
+        setDebugMsg('Errore profilo: ' + error.message);
+      }
+      setProfile(data || { id: userId, name: 'Utente' });
+    } catch (e) {
+      setDebugMsg('Errore: ' + e.message);
+      setProfile({ id: userId, name: 'Utente' });
+    }
     setLoading(false);
   };
 
@@ -49,16 +56,21 @@ export default function AuthGate({ children }) {
     );
   }
 
-  if (!session || !profile) {
+  if (!session) {
     return <AuthScreen />;
   }
 
   return (
     <UserContext.Provider value={{ session, profile, signOut, refreshProfile: () => loadProfile(session.user.id) }}>
       {children}
+      {debugMsg && (
+        <div style={{ position: 'fixed', top: '8px', left: '8px', right: '8px', background: '#fbbf24', color: '#000', padding: '8px', fontSize: '11px', borderRadius: '8px', zIndex: 9998 }}>
+          {debugMsg}
+        </div>
+      )}
       <button
         onClick={signOut}
-        title={`Esci (${profile.name || ''})`}
+        title="Esci"
         style={{
           position: 'fixed',
           bottom: '16px',
@@ -98,9 +110,22 @@ function AuthScreen() {
 
   const handleLogin = async () => {
     setError(''); setInfo(''); setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) setError(error.message);
-    setLoading(false);
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        setError('ERRORE: ' + error.message);
+        setLoading(false);
+        return;
+      }
+      if (!data.session) {
+        setError('Nessuna sessione creata. Controlla email e password.');
+        setLoading(false);
+        return;
+      }
+    } catch (e) {
+      setError('Errore di connessione: ' + e.message);
+      setLoading(false);
+    }
   };
 
   const handleSignup = async () => {
@@ -223,7 +248,7 @@ function AuthScreen() {
             )}
             <div>
               <label style={labelStyle}>Email</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)} style={inputStyle} required />
+              <input type="email" value={email} onChange={e => setEmail(e.target.value)} style={inputStyle} required autoCapitalize="none" autoCorrect="off" />
             </div>
             <div>
               <label style={labelStyle}>Password</label>
@@ -231,7 +256,7 @@ function AuthScreen() {
             </div>
 
             {error && (
-              <div style={{ fontSize: '12px', color: '#fca5a5', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '8px', padding: '8px' }}>
+              <div style={{ fontSize: '12px', color: '#fca5a5', background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: '8px', padding: '10px', wordBreak: 'break-word' }}>
                 {error}
               </div>
             )}
