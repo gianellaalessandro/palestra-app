@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from './supabase.js';
 
+export const UserContext = React.createContext(null);
+
 export default function AuthGate({ children }) {
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [debugMsg, setDebugMsg] = useState('');
+  const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -28,18 +30,14 @@ export default function AuthGate({ children }) {
 
   const loadProfile = async (userId) => {
     try {
-      const { data, error } = await supabase
+      const { data } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', userId)
         .maybeSingle();
-      if (error) {
-        setDebugMsg('Errore profilo: ' + error.message);
-      }
-      setProfile(data || { id: userId, name: 'Utente' });
+      setProfile(data || { id: userId, name: 'Utente', role: 'coach' });
     } catch (e) {
-      setDebugMsg('Errore: ' + e.message);
-      setProfile({ id: userId, name: 'Utente' });
+      setProfile({ id: userId, name: 'Utente', role: 'coach' });
     }
     setLoading(false);
   };
@@ -60,42 +58,229 @@ export default function AuthGate({ children }) {
     return <AuthScreen />;
   }
 
+  const isCoach = profile?.role === 'coach';
+
+  const btnStyle = {
+    position: 'fixed',
+    width: '44px',
+    height: '44px',
+    borderRadius: '50%',
+    color: 'white',
+    border: 'none',
+    boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+    cursor: 'pointer',
+    fontSize: '18px',
+    fontWeight: 'bold',
+    zIndex: 9999,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+  };
+
   return (
     <UserContext.Provider value={{ session, profile, signOut, refreshProfile: () => loadProfile(session.user.id) }}>
       {children}
-      {debugMsg && (
-        <div style={{ position: 'fixed', top: '8px', left: '8px', right: '8px', background: '#fbbf24', color: '#000', padding: '8px', fontSize: '11px', borderRadius: '8px', zIndex: 9998 }}>
-          {debugMsg}
-        </div>
+
+      {isCoach && (
+        <button
+          onClick={() => setShowSettings(true)}
+          title="Impostazioni"
+          style={{ ...btnStyle, bottom: '70px', right: '16px', background: '#3f3f46' }}
+        >⚙</button>
       )}
+
       <button
         onClick={signOut}
         title="Esci"
-        style={{
-          position: 'fixed',
-          bottom: '16px',
-          right: '16px',
-          width: '44px',
-          height: '44px',
-          borderRadius: '50%',
-          background: '#ef4444',
-          color: 'white',
-          border: 'none',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-          cursor: 'pointer',
-          fontSize: '18px',
-          fontWeight: 'bold',
-          zIndex: 9999,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
+        style={{ ...btnStyle, bottom: '16px', right: '16px', background: '#ef4444' }}
       >⎋</button>
+
+      {showSettings && (
+        <SettingsPanel onClose={() => setShowSettings(false)} userId={session.user.id} />
+      )}
     </UserContext.Provider>
   );
 }
 
-export const UserContext = React.createContext(null);
+function SettingsPanel({ onClose, userId }) {
+  const [tab, setTab] = useState('codes');
+  const [codes, setCodes] = useState([]);
+  const [athletes, setAthletes] = useState([]);
+  const [newCode, setNewCode] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState(null);
+
+  useEffect(() => {
+    loadCodes();
+    loadAthletes();
+  }, []);
+
+  const loadCodes = async () => {
+    const { data } = await supabase
+      .from('invitation_codes')
+      .select('*')
+      .eq('coach_id', userId)
+      .order('created_at', { ascending: false });
+    setCodes(data || []);
+  };
+
+  const loadAthletes = async () => {
+    const { data } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('coach_id', userId);
+    setAthletes(data || []);
+  };
+
+  const handleGenerate = async () => {
+    setMsg(null);
+    const cleanCode = newCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    if (cleanCode.length < 4) {
+      setMsg({ type: 'error', text: 'Il codice deve essere di almeno 4 caratteri (solo lettere, numeri, trattini)' });
+      return;
+    }
+
+    setLoading(true);
+    const { error } = await supabase
+      .from('invitation_codes')
+      .insert({ code: cleanCode, coach_id: userId, used: false });
+
+    if (error) {
+      if (error.code === '23505' || error.message.includes('duplicate')) {
+        setMsg({ type: 'error', text: 'Codice gia esistente, scegline un altro' });
+      } else {
+        setMsg({ type: 'error', text: 'Errore: ' + error.message });
+      }
+    } else {
+      setMsg({ type: 'success', text: 'Codice creato: ' + cleanCode });
+      setNewCode('');
+      loadCodes();
+    }
+    setLoading(false);
+  };
+
+  const handleDeleteCode = async (id, code) => {
+    if (!window.confirm('Eliminare il codice ' + code + '?')) return;
+    await supabase.from('invitation_codes').delete().eq('id', id);
+    loadCodes();
+  };
+
+  const copyToClipboard = (code) => {
+    navigator.clipboard.writeText(code);
+    setMsg({ type: 'success', text: 'Codice copiato: ' + code });
+    setTimeout(() => setMsg(null), 2000);
+  };
+
+  const tabBtnStyle = (active) => ({
+    flex: 1,
+    padding: '12px',
+    background: 'transparent',
+    border: 'none',
+    color: active ? '#ef4444' : '#a1a1aa',
+    borderBottom: active ? '2px solid #ef4444' : '2px solid transparent',
+    cursor: 'pointer',
+    fontWeight: 'bold',
+    fontSize: '11px',
+    letterSpacing: '0.05em',
+  });
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', fontFamily: 'Manrope, sans-serif' }}>
+      <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', width: '100%', maxWidth: '500px', maxHeight: '85vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', color: 'white' }}>
+        <div style={{ padding: '16px', borderBottom: '1px solid #27272a', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 'bold' }}>Impostazioni</h2>
+          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#a1a1aa', fontSize: '24px', cursor: 'pointer', lineHeight: 1 }}>×</button>
+        </div>
+
+        <div style={{ display: 'flex', borderBottom: '1px solid #27272a' }}>
+          <button onClick={() => setTab('codes')} style={tabBtnStyle(tab === 'codes')}>
+            CODICI INVITO ({codes.length})
+          </button>
+          <button onClick={() => setTab('athletes')} style={tabBtnStyle(tab === 'athletes')}>
+            ATLETI ({athletes.length})
+          </button>
+        </div>
+
+        <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
+          {tab === 'codes' && (
+            <>
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.15em', color: 'white', marginBottom: '6px', display: 'block', fontWeight: 'bold' }}>Crea nuovo codice</label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    value={newCode}
+                    onChange={e => setNewCode(e.target.value.toUpperCase())}
+                    placeholder="es. MARIO-ROSSI"
+                    style={{ flex: 1, background: '#27272a', border: '1px solid #3f3f46', borderRadius: '8px', padding: '10px 12px', color: 'white', fontSize: '14px', outline: 'none', boxSizing: 'border-box' }}
+                  />
+                  <button
+                    onClick={handleGenerate}
+                    disabled={loading}
+                    style={{ padding: '10px 16px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer', opacity: loading ? 0.5 : 1, whiteSpace: 'nowrap' }}
+                  >CREA</button>
+                </div>
+                <div style={{ fontSize: '10px', color: '#71717a', marginTop: '6px' }}>
+                  Solo lettere, numeri e trattini. Min 4 caratteri.
+                </div>
+              </div>
+
+              {msg && (
+                <div style={{ marginBottom: '12px', padding: '10px', borderRadius: '8px', fontSize: '12px',
+                  background: msg.type === 'error' ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)',
+                  color: msg.type === 'error' ? '#fca5a5' : '#6ee7b7',
+                  border: '1px solid ' + (msg.type === 'error' ? 'rgba(239,68,68,0.4)' : 'rgba(16,185,129,0.4)')
+                }}>{msg.text}</div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {codes.length === 0 && (
+                  <div style={{ textAlign: 'center', color: '#71717a', fontSize: '13px', padding: '24px' }}>
+                    Nessun codice ancora. Creane uno qui sopra!
+                  </div>
+                )}
+                {codes.map(c => (
+                  <div key={c.id} style={{ background: '#0f0f12', border: '1px solid #27272a', borderRadius: '10px', padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: '15px', fontWeight: 'bold', letterSpacing: '0.05em', wordBreak: 'break-all' }}>{c.code}</div>
+                      <div style={{ fontSize: '10px', color: c.used ? '#71717a' : '#6ee7b7', marginTop: '2px', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+                        {c.used ? '✓ Utilizzato' : '○ Disponibile'}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      {!c.used && (
+                        <button onClick={() => copyToClipboard(c.code)} title="Copia" style={{ padding: '8px 12px', background: '#27272a', border: 'none', borderRadius: '6px', color: 'white', fontSize: '13px', cursor: 'pointer' }}>📋</button>
+                      )}
+                      <button onClick={() => handleDeleteCode(c.id, c.code)} title="Elimina" style={{ padding: '8px 12px', background: '#27272a', border: 'none', borderRadius: '6px', color: '#fca5a5', fontSize: '13px', cursor: 'pointer' }}>🗑</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {tab === 'athletes' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {athletes.length === 0 && (
+                <div style={{ textAlign: 'center', color: '#71717a', fontSize: '13px', padding: '24px' }}>
+                  Nessun atleta registrato ancora.<br/>
+                  Crea un codice invito e dallo al tuo cliente!
+                </div>
+              )}
+              {athletes.map(a => (
+                <div key={a.id} style={{ background: '#0f0f12', border: '1px solid #27272a', borderRadius: '10px', padding: '12px' }}>
+                  <div style={{ fontSize: '15px', fontWeight: 'bold' }}>{a.name || 'Senza nome'} {a.surname || ''}</div>
+                  <div style={{ fontSize: '10px', color: '#a1a1aa', marginTop: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Ruolo: {a.role || 'atleta'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function AuthScreen() {
   const [mode, setMode] = useState('login');
@@ -232,7 +417,7 @@ function AuthScreen() {
               <>
                 <div>
                   <label style={labelStyle}>Codice invito</label>
-                  <input value={inviteCode} onChange={e => setInviteCode(e.target.value)} placeholder="es. MR-2024" style={inputStyle} required />
+                  <input value={inviteCode} onChange={e => setInviteCode(e.target.value)} placeholder="es. MARIO-ROSSI" style={inputStyle} required />
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                   <div>
