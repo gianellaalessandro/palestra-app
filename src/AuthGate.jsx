@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from './supabase.js';
+import AthleteView from './AthleteView.jsx';
 
 export const UserContext = React.createContext(null);
 
@@ -79,7 +80,7 @@ export default function AuthGate({ children }) {
 
   return (
     <UserContext.Provider value={{ session, profile, signOut, refreshProfile: () => loadProfile(session.user.id) }}>
-      {children}
+      {isCoach ? children : <AthleteView />}
 
       {isCoach && (
         <button
