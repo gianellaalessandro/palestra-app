@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from './supabase.js';
 import AthleteView from './AthleteView.jsx';
+import CoachAthleteDiet from './CoachAthleteDiet.jsx';
 
 export const UserContext = React.createContext(null);
 
@@ -110,6 +111,7 @@ function SettingsPanel({ onClose, userId }) {
   const [newCode, setNewCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState(null);
+  const [viewingAthlete, setViewingAthlete] = useState(null);
 
   useEffect(() => {
     loadCodes();
@@ -268,17 +270,28 @@ function SettingsPanel({ onClose, userId }) {
                 </div>
               )}
               {athletes.map(a => (
-                <div key={a.id} style={{ background: '#0f0f12', border: '1px solid #27272a', borderRadius: '10px', padding: '12px' }}>
-                  <div style={{ fontSize: '15px', fontWeight: 'bold' }}>{a.name || 'Senza nome'} {a.surname || ''}</div>
-                  <div style={{ fontSize: '10px', color: '#a1a1aa', marginTop: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    Ruolo: {a.role || 'atleta'}
+                <div key={a.id} onClick={() => setViewingAthlete(a)} style={{ background: '#0f0f12', border: '1px solid #27272a', borderRadius: '10px', padding: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: '15px', fontWeight: 'bold' }}>{a.name || 'Senza nome'} {a.surname || ''}</div>
+                    <div style={{ fontSize: '10px', color: '#a1a1aa', marginTop: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      Tocca per vedere il diario 🍎
+                    </div>
                   </div>
+                  <div style={{ fontSize: '20px', color: '#52525b', flexShrink: 0 }}>›</div>
                 </div>
               ))}
             </div>
           )}
         </div>
       </div>
+
+      {viewingAthlete && (
+        <CoachAthleteDiet
+          athleteId={viewingAthlete.id}
+          athleteName={((viewingAthlete.name || '') + ' ' + (viewingAthlete.surname || '')).trim() || 'Atleta'}
+          onClose={() => setViewingAthlete(null)}
+        />
+      )}
     </div>
   );
 }
