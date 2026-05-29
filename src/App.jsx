@@ -1003,7 +1003,7 @@ function Field({ label, value, onChange, type = 'text', placeholder, textarea, s
 }
 
 // ---------- CLIENT VIEW (with tabs) ----------
-function ClientView({ client, measurements, workouts, sessions, nutritionLog, nutritionTargets, foods, onEdit, onDelete, onNewMeasurement, onDeleteMeasurement, onNewWorkout, onOpenWorkout, onEditWorkout, onDeleteWorkout, onAddLogEntry, onDeleteLogEntry, onSetTargets, onManageFoods }) {
+function ClientView({ client, measurements, workouts, sessions, nutritionLog, nutritionTargets, foods, onEdit, onDelete, onNewMeasurement, onDeleteMeasurement, onEditMeasurement, onNewWorkout, onOpenWorkout, onEditWorkout, onDeleteWorkout, onAddLogEntry, onDeleteLogEntry, onSetTargets, onManageFoods }) {
   const [tab, setTab] = useState('overview');
   const sortedMeas = useMemo(() => [...measurements].sort((a, b) => new Date(a.date) - new Date(b.date)), [measurements]);
   const latest = sortedMeas[sortedMeas.length - 1];
