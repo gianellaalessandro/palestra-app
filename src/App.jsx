@@ -287,7 +287,26 @@ const addMeasurement = async (clientId, m) => {
     await supabase.from('measurements').delete().eq('id', mid);
     setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: (d.measurements[clientId] || []).filter(m => m.id !== mid) } }));
   };
-  const saveWorkout = (clientId, w) => setData(d => {
+  const updateMeasurement = async (clientId, mid, m) => {
+    try {
+      const { error } = await supabase.from('measurements').update({
+        date: m.date, notes: m.notes || null,
+        weight: m.body?.weight || null, height: m.body?.height || null, bmi: m.body?.bmi || null,
+        fat_mass: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
+        muscle_mass: m.body?.muscleMass || null, water: m.body?.water || null,
+        visceral: m.body?.visceral || null, bmr: m.body?.bmr || null,
+        neck: m.circ?.neck || null, shoulders: m.circ?.shoulders || null, chest: m.circ?.chest || null,
+        waist: m.circ?.waist || null, hips: m.circ?.hips || null, abdomen: m.circ?.abdomen || null,
+        right_arm: m.circ?.bicepR || null, left_arm: m.circ?.bicepL || null,
+        right_forearm: m.circ?.forearmR || null, left_forearm: m.circ?.forearmL || null,
+        right_thigh: m.circ?.thighR || null, left_thigh: m.circ?.thighL || null,
+        right_calf: m.circ?.calfR || null, left_calf: m.circ?.calfL || null,
+      }).eq('id', mid);
+      if (error) { console.error('Errore aggiornamento:', error); return; }
+      const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+      if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
+    } catch (err) { console.error('Errore misurazione:', err); }
+  };  const saveWorkout = (clientId, w) => setData(d => {
     const list = d.workouts[clientId] || [];
     const exists = list.find(x => x.id === w.id);
     const next = exists ? list.map(x => x.id === w.id ? w : x) : [...list, { ...w, id: w.id || uid() }];
@@ -464,6 +483,7 @@ const addMeasurement = async (clientId, m) => {
             onDelete={() => { if (confirm(`Eliminare ${currentClient.name}?`)) { deleteClient(currentClient.id); setView({ name: 'home' }); } }}
             onNewMeasurement={() => setView({ name: 'newMeasurement', clientId: currentClient.id })}
             onDeleteMeasurement={(mid) => deleteMeasurement(currentClient.id, mid)}
+            onEditMeasurement={(mid) => setView({ name: 'editMeasurement', clientId: currentClient.id, measurementId: mid })}
             onNewWorkout={() => setView({ name: 'editWorkout', clientId: currentClient.id })}
             onOpenWorkout={(wid) => setView({ name: 'viewWorkout', clientId: currentClient.id, workoutId: wid })}
             onEditWorkout={(wid) => setView({ name: 'editWorkout', clientId: currentClient.id, workoutId: wid })}
@@ -512,6 +532,14 @@ const addMeasurement = async (clientId, m) => {
         {view.name === 'newMeasurement' && currentClient && (
           <MeasurementForm
             onSave={(m) => { addMeasurement(currentClient.id, m); setView({ name: 'client', clientId: currentClient.id }); }}
+            onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
+            client={currentClient}
+          />
+        )}
+        {view.name === 'editMeasurement' && currentClient && (
+          <MeasurementForm
+            measurement={(data.measurements[currentClient.id] || []).find(m => m.id === view.measurementId)}
+            onSave={(m) => { updateMeasurement(currentClient.id, view.measurementId, m); setView({ name: 'client', clientId: currentClient.id }); }}
             onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
             client={currentClient}
           />
@@ -1033,7 +1061,7 @@ function ClientView({ client, measurements, workouts, sessions, nutritionLog, nu
         <OverviewTab latest={latest} measurements={sortedMeas} workouts={workouts} />
       )}
       {tab === 'measurements' && (
-        <MeasurementsTab measurements={sortedMeas} onNew={onNewMeasurement} onDelete={onDeleteMeasurement} />
+        <MeasurementsTab measurements={sortedMeas} onNew={onNewMeasurement} onDelete={onDeleteMeasurement} onEdit={onEditMeasurement} />
       )}
       {tab === 'workouts' && (
         <WorkoutsTab workouts={workouts} sessions={sessions} onNew={onNewWorkout} onOpen={onOpenWorkout} onEdit={onEditWorkout} onDelete={onDeleteWorkout} />
@@ -1132,7 +1160,13 @@ function StatCard({ label, value, unit }) {
 }
 
 // ---------- MEASUREMENTS TAB ----------
-function MeasurementsTab({ measurements, onNew, onDelete }) {
+function MeasurementsTab({ measurements, onNew, onDelete, onEdit }) { 
+function MeasurementForm({ onSave, onCancel, client, measurement }) {
+  const [type, setType] = useState(measurement?.type || 'full');
+  const [date, setDate] = useState(measurement?.date || new Date().toISOString().slice(0, 10));
+  const [body, setBody] = useState(measurement?.body || {});
+  const [circ, setCirc] = useState(measurement?.circ || {});
+  const [notes, setNotes] = useState(measurement?.notes || '');
   const [lightbox, setLightbox] = useState(null);
   const [compareMode, setCompareMode] = useState(false);
 
@@ -1164,7 +1198,10 @@ function MeasurementsTab({ measurements, onNew, onDelete }) {
                 {m.type === 'full' ? 'Composizione' : m.type === 'circ' ? 'Circonferenze' : 'Completa'}
               </span>
             </div>
-            <button onClick={() => onDelete(m.id)} className="p-1 text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
+            <div className="flex gap-1">
+  <button onClick={() => onEdit(m.id)} className="p-1 text-zinc-500 hover:text-blue-400"><Edit3 className="w-3.5 h-3.5" /></button>
+  <button onClick={() => onDelete(m.id)} className="p-1 text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
+</div>
           </div>
 
           {m.body && (
