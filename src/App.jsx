@@ -262,10 +262,10 @@ useEffect(() => {
     const { [id]: _w, ...wRest } = d.workouts;
     return { ...d, clients: d.clients.filter(c => c.id !== id), measurements: mRest, workouts: wRest };
   });
-  const addMeasurement = async (clientId, m) => {
+const addMeasurement = async (clientId, m) => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      const { data: saved, error } = await supabase.from('measurements').insert({
+      const { error } = await supabase.from('measurements').insert({
         athlete_id: clientId, coach_id: user.id, date: m.date, type: m.type || 'full', notes: m.notes || null,
         weight: m.body?.weight || null, height: m.body?.height || null, bmi: m.body?.bmi || null,
         body_fat: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
@@ -277,9 +277,10 @@ useEffect(() => {
         forearm_r: m.circ?.forearmR || null, forearm_l: m.circ?.forearmL || null,
         thigh_r: m.circ?.thighR || null, thigh_l: m.circ?.thighL || null,
         calf_r: m.circ?.calfR || null, calf_l: m.circ?.calfL || null,
-      }).select().single();
+      });
       if (error) { console.error('Errore salvataggio:', error); return; }
-      setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: [...(d.measurements[clientId] || []), mapSupabaseMeasurement(saved)] } }));
+      const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+      if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
     } catch (err) { console.error('Errore misurazione:', err); }
   };
   const deleteMeasurement = async (clientId, mid) => {
