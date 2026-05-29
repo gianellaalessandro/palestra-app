@@ -158,20 +158,20 @@ const parseVideoUrl = (url) => {
 const mapSupabaseMeasurement = (row) => ({
   id: row.id,
   date: row.date,
-  type: row.type || 'full',
+  type: 'full',
   notes: row.notes || '',
-  body: (row.weight || row.height || row.bmi || row.body_fat) ? {
+  body: (row.weight || row.height || row.bmi || row.fat_mass) ? {
     weight: row.weight, height: row.height, bmi: row.bmi,
-    bodyFat: row.body_fat, leanMass: row.lean_mass, muscleMass: row.muscle_mass,
+    bodyFat: row.fat_mass, leanMass: row.lean_mass, muscleMass: row.muscle_mass,
     water: row.water, visceral: row.visceral, bmr: row.bmr,
   } : undefined,
   circ: (row.waist || row.chest || row.neck) ? {
     neck: row.neck, shoulders: row.shoulders, chest: row.chest,
     waist: row.waist, hips: row.hips, abdomen: row.abdomen,
-    bicepR: row.bicep_r, bicepL: row.bicep_l,
-    forearmR: row.forearm_r, forearmL: row.forearm_l,
-    thighR: row.thigh_r, thighL: row.thigh_l,
-    calfR: row.calf_r, calfL: row.calf_l,
+    bicepR: row.right_arm, bicepL: row.left_arm,
+    forearmR: row.right_forearm, forearmL: row.left_forearm,
+    thighR: row.right_thigh, thighL: row.left_thigh,
+    calfR: row.right_calf, calfL: row.left_calf,
   } : undefined,
 });
 // ---------- DESIGN TOKENS (inline so this artifact is self-contained) ----------
@@ -266,17 +266,17 @@ const addMeasurement = async (clientId, m) => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       const { error } = await supabase.from('measurements').insert({
-        athlete_id: clientId, coach_id: user.id, date: m.date, type: m.type || 'full', notes: m.notes || null,
+        athlete_id: clientId, coach_id: user.id, date: m.date, notes: m.notes || null,
         weight: m.body?.weight || null, height: m.body?.height || null, bmi: m.body?.bmi || null,
-        body_fat: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
+        fat_mass: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
         muscle_mass: m.body?.muscleMass || null, water: m.body?.water || null,
         visceral: m.body?.visceral || null, bmr: m.body?.bmr || null,
         neck: m.circ?.neck || null, shoulders: m.circ?.shoulders || null, chest: m.circ?.chest || null,
         waist: m.circ?.waist || null, hips: m.circ?.hips || null, abdomen: m.circ?.abdomen || null,
-        bicep_r: m.circ?.bicepR || null, bicep_l: m.circ?.bicepL || null,
-        forearm_r: m.circ?.forearmR || null, forearm_l: m.circ?.forearmL || null,
-        thigh_r: m.circ?.thighR || null, thigh_l: m.circ?.thighL || null,
-        calf_r: m.circ?.calfR || null, calf_l: m.circ?.calfL || null,
+        right_arm: m.circ?.bicepR || null, left_arm: m.circ?.bicepL || null,
+        right_forearm: m.circ?.forearmR || null, left_forearm: m.circ?.forearmL || null,
+        right_thigh: m.circ?.thighR || null, left_thigh: m.circ?.thighL || null,
+        right_calf: m.circ?.calfR || null, left_calf: m.circ?.calfL || null,
       });
       if (error) { console.error('Errore salvataggio:', error); return; }
       const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
