@@ -155,7 +155,25 @@ const parseVideoUrl = (url) => {
   if (url.match(/\.(mp4|webm|mov|m4v)(\?.*)?$/i)) return { type: 'file', embed: url };
   return { type: 'link', embed: url };
 };
-
+const mapSupabaseMeasurement = (row) => ({
+  id: row.id,
+  date: row.date,
+  type: row.type || 'full',
+  notes: row.notes || '',
+  body: (row.weight || row.height || row.bmi || row.body_fat) ? {
+    weight: row.weight, height: row.height, bmi: row.bmi,
+    bodyFat: row.body_fat, leanMass: row.lean_mass, muscleMass: row.muscle_mass,
+    water: row.water, visceral: row.visceral, bmr: row.bmr,
+  } : undefined,
+  circ: (row.waist || row.chest || row.neck) ? {
+    neck: row.neck, shoulders: row.shoulders, chest: row.chest,
+    waist: row.waist, hips: row.hips, abdomen: row.abdomen,
+    bicepR: row.bicep_r, bicepL: row.bicep_l,
+    forearmR: row.forearm_r, forearmL: row.forearm_l,
+    thighR: row.thigh_r, thighL: row.thigh_l,
+    calfR: row.calf_r, calfL: row.calf_l,
+  } : undefined,
+});
 // ---------- DESIGN TOKENS (inline so this artifact is self-contained) ----------
 const styles = {
   fontHeading: "'Bebas Neue', sans-serif",
@@ -221,6 +239,15 @@ useEffect(() => {
     fetchAthletes();
   }, []);
   
+  useEffect(() => {
+  if (view.name !== 'client' || !view.clientId) return;
+    const load = async () => {
+      const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', view.clientId).order('date', { ascending: true });
+      if (!rows) return;
+      setData(d => ({ ...d, measurements: { ...d.measurements, [view.clientId]: rows.map(mapSupabaseMeasurement) } }));
+    };
+    load();
+  }, [view.name, view.clientId]);
   if (!data) return (
     <div className="min-h-screen bg-zinc-950 text-red-500 flex items-center justify-center" style={{ fontFamily: styles.fontBody }}>
       Caricamento...
@@ -235,14 +262,30 @@ useEffect(() => {
     const { [id]: _w, ...wRest } = d.workouts;
     return { ...d, clients: d.clients.filter(c => c.id !== id), measurements: mRest, workouts: wRest };
   });
-  const addMeasurement = (clientId, m) => setData(d => ({
-    ...d,
-    measurements: { ...d.measurements, [clientId]: [...(d.measurements[clientId] || []), { ...m, id: uid() }] }
-  }));
-  const deleteMeasurement = (clientId, mid) => setData(d => ({
-    ...d,
-    measurements: { ...d.measurements, [clientId]: (d.measurements[clientId] || []).filter(m => m.id !== mid) }
-  }));
+  const addMeasurement = async (clientId, m) => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      const { data: saved, error } = await supabase.from('measurements').insert({
+        athlete_id: clientId, coach_id: user.id, date: m.date, type: m.type || 'full', notes: m.notes || null,
+        weight: m.body?.weight || null, height: m.body?.height || null, bmi: m.body?.bmi || null,
+        body_fat: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
+        muscle_mass: m.body?.muscleMass || null, water: m.body?.water || null,
+        visceral: m.body?.visceral || null, bmr: m.body?.bmr || null,
+        neck: m.circ?.neck || null, shoulders: m.circ?.shoulders || null, chest: m.circ?.chest || null,
+        waist: m.circ?.waist || null, hips: m.circ?.hips || null, abdomen: m.circ?.abdomen || null,
+        bicep_r: m.circ?.bicepR || null, bicep_l: m.circ?.bicepL || null,
+        forearm_r: m.circ?.forearmR || null, forearm_l: m.circ?.forearmL || null,
+        thigh_r: m.circ?.thighR || null, thigh_l: m.circ?.thighL || null,
+        calf_r: m.circ?.calfR || null, calf_l: m.circ?.calfL || null,
+      }).select().single();
+      if (error) { console.error('Errore salvataggio:', error); return; }
+      setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: [...(d.measurements[clientId] || []), mapSupabaseMeasurement(saved)] } }));
+    } catch (err) { console.error('Errore misurazione:', err); }
+  };
+  const deleteMeasurement = async (clientId, mid) => {
+    await supabase.from('measurements').delete().eq('id', mid);
+    setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: (d.measurements[clientId] || []).filter(m => m.id !== mid) } }));
+  };
   const saveWorkout = (clientId, w) => setData(d => {
     const list = d.workouts[clientId] || [];
     const exists = list.find(x => x.id === w.id);
