@@ -37,9 +37,9 @@ export default function AuthGate({ children }) {
         .select('*')
         .eq('id', userId)
         .maybeSingle();
-      setProfile(data || { id: userId, name: 'Utente', role: 'coach' });
+      setProfile(data || { id: userId, name: 'Utente', role: 'athlete' });
     } catch (e) {
-      setProfile({ id: userId, name: 'Utente', role: 'coach' });
+      setProfile({ id: userId, name: 'Utente', role: 'athlete' });
     }
     setLoading(false);
   };
