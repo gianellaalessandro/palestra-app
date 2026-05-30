@@ -7,7 +7,7 @@ export default function AthleteView() {
   const [openSection, setOpenSection] = useState(null);
 
   const firstName = profile?.name || 'Atleta';
-  const surname = profile?.surname || '';
+  const surname = profile?.surname || ''; 
   const email = session?.user?.email || '';
 
   const sections = [
