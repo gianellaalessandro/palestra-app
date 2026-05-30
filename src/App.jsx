@@ -253,8 +253,9 @@ useEffect(() => {
   if (view.name !== 'client' || !view.clientId) return;
     const load = async () => { 
       const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', view.clientId).order('date', { ascending: true });
-      if (!rows) return;
-      setData(d => ({ ...d, measurements: { ...d.measurements, [view.clientId]: rows.map(mapSupabaseMeasurement) } }));
+      if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [view.clientId]: rows.map(mapSupabaseMeasurement) } }));
+      const { data: wrows } = await supabase.from('workouts').select('*').eq('athlete_id', view.clientId).order('created_at', { ascending: false });
+      if (wrows) setData(d => ({ ...d, workouts: { ...d.workouts, [view.clientId]: wrows.map(mapSupabaseWorkout) } }));
     };
     load();
   }, [view.name, view.clientId]);
@@ -300,7 +301,7 @@ const addMeasurement = async (clientId, m) => {
   const updateMeasurement = async (clientId, mid, m) => {
     try {
       const { error } = await supabase.from('measurements').update({
-        date: m.date, notes: m.notes || null,
+        date: m.date, notes: m.notes || null, type: m.type || 'full', 
         weight: m.body?.weight || null, height: m.body?.height || null, bmi: m.body?.bmi || null,
         fat_mass: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
         muscle_mass: m.body?.muscleMass || null, water: m.body?.water || null,
