@@ -174,6 +174,16 @@ const mapSupabaseMeasurement = (row) => ({
     calfR: row.right_calf, calfL: row.left_calf,
   } : undefined,
 });
+const mapSupabaseWorkout = (row) => ({
+  id: row.id,
+  name: row.name,
+  description: row.description || '',
+  validityDays: row.validity_days || 30,
+  exercises: row.exercises || [],
+  createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+  expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : null,
+  updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : Date.now(),
+});
 // ---------- DESIGN TOKENS (inline so this artifact is self-contained) ----------
 const styles = {
   fontHeading: "'Bebas Neue', sans-serif",
