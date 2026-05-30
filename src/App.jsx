@@ -316,16 +316,39 @@ const addMeasurement = async (clientId, m) => {
       const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
       if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
     } catch (err) { console.error('Errore misurazione:', err); }
-  };  const saveWorkout = (clientId, w) => setData(d => {
-    const list = d.workouts[clientId] || [];
-    const exists = list.find(x => x.id === w.id);
-    const next = exists ? list.map(x => x.id === w.id ? w : x) : [...list, { ...w, id: w.id || uid() }];
-    return { ...d, workouts: { ...d.workouts, [clientId]: next } };
-  });
-  const deleteWorkout = (clientId, wid) => setData(d => ({
-    ...d,
-    workouts: { ...d.workouts, [clientId]: (d.workouts[clientId] || []).filter(w => w.id !== wid) }
-  }));
+  }; 
+  const saveWorkout = async (clientId, w) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const payload = {
+      id: w.id || undefined,
+      athlete_id: clientId,
+      coach_id: user.id,
+      name: w.name,
+      description: w.description || null,
+      validity_days: w.validityDays || 30,
+      exercises: w.exercises || [],
+      expires_at: w.expiresAt ? new Date(w.expiresAt).toISOString() : null,
+      updated_at: new Date().toISOString(),
+    };
+    const { data: row, error } = await supabase.from('workouts').upsert(payload).select().single();
+    if (error) { console.error('Errore salvataggio scheda:', error); return; }
+    setData(d => {
+      const list = d.workouts[clientId] || [];
+      const mapped = mapSupabaseWorkout(row);
+      const exists = list.find(x => x.id === mapped.id);
+      const next = exists ? list.map(x => x.id === mapped.id ? mapped : x) : [...list, mapped];
+      return { ...d, workouts: { ...d.workouts, [clientId]: next } };
+    });
+  };
+
+  const deleteWorkout = async (clientId, wid) => {
+    const { error } = await supabase.from('workouts').delete().eq('id', wid);
+    if (error) { console.error('Errore eliminazione scheda:', error); return; }
+    setData(d => ({
+      ...d,
+      workouts: { ...d.workouts, [clientId]: (d.workouts[clientId] || []).filter(w => w.id !== wid) }
+    }));
+  };
 
   const saveSession = (clientId, workoutId, session) => setData(d => {
     const byClient = d.sessions[clientId] || {};
