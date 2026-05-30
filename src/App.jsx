@@ -1161,12 +1161,7 @@ function StatCard({ label, value, unit }) {
 
 // ---------- MEASUREMENTS TAB ----------
 function MeasurementsTab({ measurements, onNew, onDelete, onEdit }) { 
-function MeasurementForm({ onSave, onCancel, client, measurement }) {
-  const [type, setType] = useState(measurement?.type || 'full');
-  const [date, setDate] = useState(measurement?.date || new Date().toISOString().slice(0, 10));
-  const [body, setBody] = useState(measurement?.body || {});
-  const [circ, setCirc] = useState(measurement?.circ || {});
-  const [notes, setNotes] = useState(measurement?.notes || '');
+const [lightbox, setLightbox] = useState(null);
   const [lightbox, setLightbox] = useState(null);
   const [compareMode, setCompareMode] = useState(false);
 
@@ -1440,15 +1435,14 @@ function resizeImageToDataUrl(file, maxSize = 800, quality = 0.72) {
 }
 
 // ---------- MEASUREMENT FORM ----------
-function MeasurementForm({ onSave, onCancel, client }) {
-  const [type, setType] = useState('full'); // full | circ | both
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [body, setBody] = useState({});
-  const [circ, setCirc] = useState({});
-  const [notes, setNotes] = useState('');
-  const [photos, setPhotos] = useState([]); // array of {tag, dataUrl}
-  const [uploading, setUploading] = useState(false);
-
+function MeasurementForm({ onSave, onCancel, client, measurement }) {
+  const [type, setType] = useState(measurement?.type || 'full');
+const [date, setDate] = useState(measurement?.date || new Date().toISOString().slice(0, 10));
+const [body, setBody] = useState(measurement?.body_measurements || {});
+const [circ, setCirc] = useState(measurement?.circumferences || {});
+const [notes, setNotes] = useState(measurement?.notes || '');
+const [photos, setPhotos] = useState(measurement?.photos || []);
+const [uploading, setUploading] = useState(false);
   const setB = (k, v) => setBody(b => ({ ...b, [k]: v === '' ? null : v }));
   const setC = (k, v) => setCirc(c => ({ ...c, [k]: v === '' ? null : v }));
 
@@ -1481,7 +1475,7 @@ function MeasurementForm({ onSave, onCancel, client }) {
   }, [body.weight, body.height]);
 
   const submit = () => {
-    const m = { date, type, notes };
+    const m = { date, type, notes, ...(measurement?.id && { id: measurement.id }) };
     if (type === 'full' || type === 'both') m.body = body;
     if (type === 'circ' || type === 'both') m.circ = circ;
     if (photos.length) m.photos = photos;
@@ -1490,7 +1484,7 @@ function MeasurementForm({ onSave, onCancel, client }) {
 
   return (
     <div className="pb-28">
-      <h1 style={{ fontFamily: styles.fontHeading, fontSize: '36px', lineHeight: 1 }} className="mb-1 text-white">Nuova misurazione</h1>
+      {measurement ? 'Modifica misurazione' : 'Nuova misurazione'}
       <div className="text-sm text-zinc-400 mb-5">{client.name} {client.surname}</div>
 
       <Field label="Data" type="date" value={date} onChange={setDate} />
