@@ -1162,7 +1162,7 @@ function StatCard({ label, value, unit }) {
 // ---------- MEASUREMENTS TAB ----------
 function MeasurementsTab({ measurements, onNew, onDelete, onEdit }) { 
 const [lightbox, setLightbox] = useState(null);
-  const [lightbox, setLightbox] = useState(null);
+
   const [compareMode, setCompareMode] = useState(false);
 
   // All measurements with at least 1 photo
