@@ -158,7 +158,7 @@ const parseVideoUrl = (url) => {
 const mapSupabaseMeasurement = (row) => ({
   id: row.id,
   date: row.date,
-  type: 'full',
+  type: row.type || 'full',
   notes: row.notes || '',
   body: (row.weight || row.height || row.bmi || row.fat_mass) ? {
     weight: row.weight, height: row.height, bmi: row.bmi,
