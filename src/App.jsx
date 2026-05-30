@@ -241,7 +241,7 @@ useEffect(() => {
   
   useEffect(() => {
   if (view.name !== 'client' || !view.clientId) return;
-    const load = async () => {
+    const load = async () => { 
       const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', view.clientId).order('date', { ascending: true });
       if (!rows) return;
       setData(d => ({ ...d, measurements: { ...d.measurements, [view.clientId]: rows.map(mapSupabaseMeasurement) } }));
