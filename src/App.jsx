@@ -228,7 +228,7 @@ useEffect(() => {
         setData(d => ({
           ...d,
           clients: [
-            ...(d.clients || []).filter(c => !c.fromSupabase),
+            ...(d.clients || []).filter(c => !c.fromSupabase), 
             ...mapped,
           ],
         }));
@@ -1438,8 +1438,8 @@ function resizeImageToDataUrl(file, maxSize = 800, quality = 0.72) {
 function MeasurementForm({ onSave, onCancel, client, measurement }) {
   const [type, setType] = useState(measurement?.type || 'full');
 const [date, setDate] = useState(measurement?.date || new Date().toISOString().slice(0, 10));
-const [body, setBody] = useState(measurement?.body_measurements || {});
-const [circ, setCirc] = useState(measurement?.circumferences || {});
+const [body, setBody] = useState(measurement?.body || {});
+const [circ, setCirc] = useState(measurement?.circ || {});
 const [notes, setNotes] = useState(measurement?.notes || '');
 const [photos, setPhotos] = useState(measurement?.photos || []);
 const [uploading, setUploading] = useState(false);
