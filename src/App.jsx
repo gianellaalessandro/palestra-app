@@ -611,7 +611,7 @@ const addMeasurement = async (clientId, m) => {
         )}
         {view.name === 'editWorkout' && currentClient && (
           <WorkoutForm 
-            workout={view.workoutId ? (data.workouts[currentClient.id] || []).find(w => w.id === view.workoutId) : null}
+            workout={view.fromTemplate ? view.fromTemplate : (view.workoutId ? (data.workouts[currentClient.id] || []).find(w => w.id === view.workoutId) : null)}
             exerciseLibrary={data.exerciseLibrary}
             onSave={(w) => { saveWorkout(currentClient.id, w); setView({ name: 'client', clientId: currentClient.id }); }}
             onSaveAsTemplate={(w) => { saveAsTemplate(w); }}
