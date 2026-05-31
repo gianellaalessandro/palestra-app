@@ -617,6 +617,15 @@ const addMeasurement = async (clientId, m) => {
             onSaveAsTemplate={(w) => { saveAsTemplate(w); }}
             onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
             onOpenLibrary={() => setView({ name: 'exerciseLibrary', returnTo: { name: 'editWorkout', clientId: currentClient.id, workoutId: view.workoutId } })}
+            onOpenTemplates={() => setView({ name: 'templateLibrary', clientId: currentClient.id })}
+            {view.name === 'templateLibrary' && currentClient && (
+          <TemplateLibrary
+            templates={templates}
+            onUse={(t) => setView({ name: 'editWorkout', clientId: currentClient.id, fromTemplate: { name: t.name, description: t.description || '', validityDays: t.validity_days || 45, exercises: t.exercises || [] } })}
+            onBack={() => setView({ name: 'editWorkout', clientId: currentClient.id })}
+            onDelete={deleteTemplate}
+          />
+        )}
           />
         )}
         {view.name === 'exerciseLibrary' && (
