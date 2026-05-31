@@ -593,10 +593,11 @@ const addMeasurement = async (clientId, m) => {
           />
         )}
         {view.name === 'editWorkout' && currentClient && (
-          <WorkoutForm
+          <WorkoutForm 
             workout={view.workoutId ? (data.workouts[currentClient.id] || []).find(w => w.id === view.workoutId) : null}
             exerciseLibrary={data.exerciseLibrary}
             onSave={(w) => { saveWorkout(currentClient.id, w); setView({ name: 'client', clientId: currentClient.id }); }}
+            onSaveAsTemplate={(w) => { saveAsTemplate(w); }}
             onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
             onOpenLibrary={() => setView({ name: 'exerciseLibrary', returnTo: { name: 'editWorkout', clientId: currentClient.id, workoutId: view.workoutId } })}
           />
@@ -1859,7 +1860,44 @@ function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary
     </div>
   );
 }
-
+// ---------- TEMPLATE LIBRARY ----------
+function TemplateLibrary({ templates, onUse, onBack, onDelete }) {
+  return (
+    <div className="pb-10">
+      <button onClick={onBack} className="flex items-center gap-1.5 text-zinc-400 text-sm mb-4 hover:text-white">
+        <ArrowLeft className="w-4 h-4" /> Indietro
+      </button>
+      <h1 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: '36px', lineHeight: 1 }} className="mb-1 text-white">
+        Libreria modelli
+      </h1>
+      <p className="text-zinc-500 text-xs mb-5">I tuoi modelli privati. Usali come base per qualsiasi cliente.</p>
+      {templates.length === 0 && (
+        <div className="text-center py-16 border border-dashed border-zinc-800 rounded-2xl">
+          <Layers className="w-10 h-10 text-zinc-700 mx-auto mb-3" />
+          <div className="text-zinc-400 text-sm">Nessun modello ancora</div>
+          <div className="text-zinc-600 text-xs mt-1">Salva una scheda come modello dal form di creazione</div>
+        </div>
+      )}
+      <div className="space-y-3">
+        {templates.map(t => (
+          <div key={t.id} className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+            <div className="font-bold text-white mb-1">{t.name}</div>
+            {t.description && <div className="text-xs text-zinc-400 mb-2">{t.description}</div>}
+            <div className="text-xs text-zinc-500 mb-3">{(t.exercises || []).length} esercizi · validità {t.validity_days} giorni</div>
+            <div className="flex gap-2">
+              <button onClick={() => onUse(t)} className="flex-1 py-2 rounded-lg bg-red-500 text-white text-xs font-bold flex items-center justify-center gap-1">
+                <Plus className="w-3.5 h-3.5" /> Usa come base
+              </button>
+              <button onClick={() => onDelete(t.id)} className="px-3 py-2 rounded-lg border border-zinc-700 text-zinc-400 text-xs hover:text-red-400">
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 // ---------- WORKOUT VIEW ----------
 function WorkoutView({ workout, sessions, onEdit, onBack, onStart, onDeleteSession }) {
   if (!workout) return <div className="text-zinc-400">Scheda non trovata</div>;
