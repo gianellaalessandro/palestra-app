@@ -348,6 +348,7 @@ const addMeasurement = async (clientId, m) => {
     const { error } = await supabase.from('workout_templates').insert(payload);
     if (error) { console.error('Errore salvataggio modello:', error); alert('Errore nel salvataggio modello'); return; }
     alert('✅ Modello salvato nella libreria!');
+    loadTemplates();
   };
   const saveWorkout = async (clientId, w) => {
     const { data: { user } } = await supabase.auth.getUser();
