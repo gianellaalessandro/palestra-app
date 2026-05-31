@@ -1745,7 +1745,7 @@ function WorkoutsTab({ workouts, sessions, onNew, onOpen, onEdit, onDelete }) {
 }
 
 // ---------- WORKOUT FORM ----------
-function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary, onSaveAsTemplate }) {
+function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary, onSaveAsTemplate, onOpenTemplates }) {
   const [name, setName] = useState(workout?.name || '');
   const [description, setDescription] = useState(workout?.description || '');
   const [validityDays, setValidityDays] = useState(workout?.validityDays || 45);
@@ -1822,9 +1822,14 @@ function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary
         <div className="text-xs uppercase tracking-wider text-red-500 flex items-center gap-1.5 font-bold">
           <Dumbbell className="w-3 h-3" /> Esercizi
         </div>
-        <button onClick={onOpenLibrary} className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold flex items-center gap-1 hover:text-red-500">
-          <Settings className="w-3 h-3" /> Libreria
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={onOpenTemplates} className="text-[10px] uppercase tracking-wider text-amber-400 font-bold flex items-center gap-1 hover:text-amber-300">
+            <Layers className="w-3 h-3" /> Modelli
+          </button>
+          <button onClick={onOpenLibrary} className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold flex items-center gap-1 hover:text-red-500">
+            <Settings className="w-3 h-3" /> Libreria
+          </button>
+        </div>
       </div>
 
       <div className="space-y-3">
