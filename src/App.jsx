@@ -628,10 +628,8 @@ const addMeasurement = async (clientId, m) => {
             onBack={() => setView({ name: 'editWorkout', clientId: currentClient.id })}
             onDelete={deleteTemplate}
           />
-        )}
-          />
-        )}
-        {view.name === 'exerciseLibrary' && (
+           )}
+          {view.name === 'exerciseLibrary' && (
           <ExerciseLibrary
             exercises={data.exerciseLibrary}
             onAdd={addLibraryExercise}
