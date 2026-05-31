@@ -1717,7 +1717,7 @@ function WorkoutsTab({ workouts, sessions, onNew, onOpen, onEdit, onDelete }) {
 }
 
 // ---------- WORKOUT FORM ----------
-function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary }) {
+function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary, onSaveAsTemplate }) {
   const [name, setName] = useState(workout?.name || '');
   const [description, setDescription] = useState(workout?.description || '');
   const [validityDays, setValidityDays] = useState(workout?.validityDays || 45);
@@ -1838,9 +1838,14 @@ function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary
       <div className="fixed bottom-0 left-0 right-0 z-20 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800 px-4 py-3">
         <div className="max-w-3xl mx-auto flex gap-2">
           <button onClick={onCancel} className="flex-1 py-3 rounded-xl border border-zinc-800 text-zinc-300 font-semibold">Annulla</button>
+          <button onClick={() => { if (!name.trim()) return alert('Nome scheda obbligatorio'); const cleaned = exercises.filter(e => e.name?.trim()); onSaveAsTemplate({ name, description, validityDays, exercises: cleaned }); }} className="px-3 py-3 rounded-xl border border-amber-500/50 text-amber-400 font-bold flex items-center justify-center gap-1 text-xs">
+            <Layers className="w-3.5 h-3.5" /> Modello
+          </button>
           <button onClick={submit} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/30">
             <Save className="w-4 h-4" /> Salva scheda
           </button>
+            
+
         </div>
       </div>
 
