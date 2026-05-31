@@ -486,7 +486,7 @@ const addMeasurement = async (clientId, m) => {
             search={search}
             setSearch={setSearch}
             onOpen={(id) => setView({ name: 'client', clientId: id })}
-            onAdd={() => setView({ name: 'newClient' })}
+            onAdd={() => window.dispatchEvent(new Event('apri-impostazioni'))}
             onOpenMessages={() => setView({ name: 'messagesInbox' })}
             onOpenCheckIns={() => setView({ name: 'checkInsInbox' })}
           />
