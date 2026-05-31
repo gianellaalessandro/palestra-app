@@ -618,6 +618,9 @@ const addMeasurement = async (clientId, m) => {
             onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
             onOpenLibrary={() => setView({ name: 'exerciseLibrary', returnTo: { name: 'editWorkout', clientId: currentClient.id, workoutId: view.workoutId } })}
             onOpenTemplates={() => setView({ name: 'templateLibrary', clientId: currentClient.id })}
+            />
+        )}
+            
             {view.name === 'templateLibrary' && currentClient && (
           <TemplateLibrary
             templates={templates}
