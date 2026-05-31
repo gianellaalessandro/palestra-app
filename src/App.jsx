@@ -195,9 +195,26 @@ export default function App() {
   const [data, setData] = useState(null);
   const [view, setView] = useState({ name: 'home' });
   const [search, setSearch] = useState('');
+  const [templates, setTemplates] = useState([]);
+
+  const loadTemplates = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const { data: rows, error } = await supabase.from('workout_templates').select('*').eq('coach_id', user.id).order('created_at', { ascending: false });
+    if (error) { console.error('Errore caricamento modelli:', error); return; }
+    setTemplates(rows || []);
+  };
+
+  const deleteTemplate = async (id) => {
+    if (!confirm('Eliminare questo modello?')) return;
+    const { error } = await supabase.from('workout_templates').delete().eq('id', id);
+    if (error) { console.error('Errore eliminazione modello:', error); return; }
+    setTemplates(t => t.filter(x => x.id !== id));
+  };
 
   useEffect(() => {
     loadData().then(setData);
+    loadTemplates();
     // inject fonts
     if (!document.getElementById('gym-fonts')) {
       const link = document.createElement('link');
