@@ -9,8 +9,14 @@ export default function AuthGate({ children }) {
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [showSettings, setShowSettings] = useState(false); 
 
+
+  useEffect(() => {
+    const apri = () => setShowSettings(true);
+    window.addEventListener('apri-impostazioni', apri);
+    return () => window.removeEventListener('apri-impostazioni', apri);
+  }, []);
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
