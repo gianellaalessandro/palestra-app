@@ -318,6 +318,20 @@ const addMeasurement = async (clientId, m) => {
       if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
     } catch (err) { console.error('Errore misurazione:', err); }
   }; 
+  const saveAsTemplate = async (w) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const payload = {
+      coach_id: user.id,
+      name: w.name,
+      description: w.description || null,
+      exercises: w.exercises || [],
+      validity_days: w.validityDays || 30,
+    };
+    const { error } = await supabase.from('workout_templates').insert(payload);
+    if (error) { console.error('Errore salvataggio modello:', error); alert('Errore nel salvataggio modello'); return; }
+    alert('✅ Modello salvato nella libreria!');
+  };
   const saveWorkout = async (clientId, w) => {
     const { data: { user } } = await supabase.auth.getUser();
     const payload = {
