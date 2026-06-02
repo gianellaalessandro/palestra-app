@@ -1168,6 +1168,29 @@ function OverviewTab({ latest, measurements, workouts }) {
       vita: m.circ?.waist,
     }))
     .filter(p => p.peso != null || p.grasso != null || p.vita != null);
+  const prev = measurements.length > 1 ? measurements[measurements.length - 2] : null;
+  const fatNow = latest?.body?.bodyFat;
+  const circDefs = [
+    { label: 'Petto', key: 'chest', good: 'up' },
+    { label: 'Vita', key: 'waist', good: 'down' },
+    { label: 'Fianchi', key: 'hips', good: 'down' },
+    { label: 'Addome', key: 'abdomen', good: 'down' },
+    { label: 'Braccio dx', key: 'bicepR', good: 'up' },
+    { label: 'Braccio sx', key: 'bicepL', good: 'up' },
+    { label: 'Coscia dx', key: 'thighR', good: 'up' },
+    { label: 'Coscia sx', key: 'thighL', good: 'up' },
+  ];
+  const circRows = latest?.circ ? circDefs
+    .filter(d => latest.circ[d.key] != null && latest.circ[d.key] !== '')
+    .map(d => {
+      const cur = Number(latest.circ[d.key]);
+      let diff = null;
+      if (prev?.circ && prev.circ[d.key] != null && prev.circ[d.key] !== '') {
+        diff = Math.round((cur - Number(prev.circ[d.key])) * 10) / 10;
+      }
+      return { label: d.label, value: cur, diff, good: d.good };
+    }) : [];
+  const fatDash = fatNow != null ? (Number(fatNow) / 100) * 477.5 : 0;
 
   return (
     <div className="space-y-4">
@@ -1186,11 +1209,60 @@ function OverviewTab({ latest, measurements, workouts }) {
         </div>
       )}
 
-      {chartData.length > 1 && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-          <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold mb-3 flex items-center gap-1.5">
-            <TrendingUp className="w-3 h-3" /> Andamento
+     {fatNow != null && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5">
+          <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold mb-3">Composizione corporea</div>
+          <div className="flex flex-col items-center">
+            <div className="relative" style={{ width: 160, height: 160 }}>
+              <svg width="160" height="160" style={{ transform: 'rotate(-90deg)' }}>
+                <circle cx="80" cy="80" r="66" fill="none" stroke="#27272a" strokeWidth="22" />
+                <circle cx="80" cy="80" r="66" fill="none" stroke="#ef4444" strokeWidth="22" strokeDasharray={`${(Number(fatNow)/100)*414.7} ${414.7-(Number(fatNow)/100)*414.7}`} strokeLinecap="round" />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <div className="text-4xl font-bold text-red-500">{fatNow}%</div>
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500">grasso</div>
+              </div>
+            </div>
           </div>
+        </div>
+      )}
+
+      {circRows.length > 0 && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+          <div className="flex justify-between items-baseline mb-3">
+            <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold">Circonferenze</div>
+            <div className="text-[10px] text-zinc-500">vs misura precedente</div>
+          </div>
+          <div className="flex flex-col">
+            {circRows.map((c, i) => {
+              const hasPrev = c.diff !== null;
+              const isGood = hasPrev && c.diff !== 0 && ((c.good === 'down' && c.diff < 0) || (c.good === 'up' && c.diff > 0));
+              const isSame = hasPrev && c.diff === 0;
+              let txt = `+${c.diff} cm`;
+              if (c.diff < 0) txt = `${c.diff} cm`;
+              if (!hasPrev) txt = '—';
+              let cls = 'text-red-500 bg-red-500/10';
+              if (isGood) cls = 'text-green-500 bg-green-500/10';
+              else if (isSame || !hasPrev) cls = 'text-zinc-500 bg-black/40';
+              return (
+                <div key={i} className={`flex justify-between items-center py-2.5 ${i < circRows.length-1 ? 'border-b border-zinc-800' : ''}`}>
+                  <span className="text-sm text-zinc-300">{c.label}</span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-base font-bold">{c.value} cm</span>
+                    <span className={`text-xs font-bold px-2 py-0.5 rounded ${cls}`} style={{ minWidth: 54, textAlign: 'center' }}>{txt}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-2">
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+          <div className="text-3xl font-bold">{measurements.length}</div>
+          <div className="text-xs text-zinc-500 uppercase tracking-wider">misurazioni</div>
+        </div>
           <ResponsiveContainer width="100%" height={180}>
             <LineChart data={chartData}>
               <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
