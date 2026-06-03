@@ -2481,7 +2481,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
             </button>
           </div>
         </div>
-      )}
+      )} 
 
       {/* Sticky bottom action bar */}
       <div className="fixed bottom-0 left-0 right-0 z-20 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800 px-4 py-3">
