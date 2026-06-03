@@ -1258,11 +1258,11 @@ function OverviewTab({ latest, measurements, workouts }) {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-2">
+    {chartData.length > 1 && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-          <div className="text-3xl font-bold">{measurements.length}</div>
-          <div className="text-xs text-zinc-500 uppercase tracking-wider">misurazioni</div>
-        </div>
+          <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold mb-3 flex items-center gap-1.5">
+            <TrendingUp className="w-3 h-3" /> Andamento
+          </div>
           <ResponsiveContainer width="100%" height={180}>
             <LineChart data={chartData}>
               <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
