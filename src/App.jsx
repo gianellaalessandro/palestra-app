@@ -1198,7 +1198,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
     allSessions.flatMap(s => (s.exerciseLogs || []).map(e => e.name)).filter(Boolean)
   )];
   const [selectedEx, setSelectedEx] = useState(exerciseNames[0] || null);
-  const loadData = exerciseNames.length > 0 ? allSessions.map(s => {
+  const loadChartData = exerciseNames.length > 0 ? allSessions.map(s => {
     const ex = (s.exerciseLogs || []).find(e => e.name === selectedEx);
     let maxW = 0, vol = 0;
     if (ex) {
@@ -1214,7 +1214,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
       maxWeight: maxW,
       volume: vol,
     };
-  }).filter(p => p.maxWeight > 0 || p.volume > 0) : [];
+  }).}).filter(p => p.maxWeight > 0 || p.volume > 0) : [];
   const loadFirst = loadData[0]?.maxWeight || 0;
   const loadLast = loadData[loadData.length - 1]?.maxWeight || 0;
   const loadDelta = loadLast - loadFirst;
