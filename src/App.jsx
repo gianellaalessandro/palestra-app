@@ -1215,8 +1215,8 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
       volume: vol,
     };
   }).}).filter(p => p.maxWeight > 0 || p.volume > 0) : [];
-  const loadFirst = loadData[0]?.maxWeight || 0;
-  const loadLast = loadData[loadData.length - 1]?.maxWeight || 0;
+  const loadFirst = loadChartData[0]?.maxWeight || 0;
+  const loadLast = loadChartData[loadChartData.length - 1]?.maxWeight || 0;
   const loadDelta = loadLast - loadFirst;
   const chartData = measurements
     .map(m => ({
@@ -1353,7 +1353,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
               </button>
             ))}
           </div>
-          {loadData.length > 0 ? (
+          {loadChartData.length > 0 ? (
             <>
               <div className="flex gap-2 mb-4">
                 <div className="flex-1 bg-zinc-800 rounded-lg px-3 py-2">
@@ -1368,7 +1368,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
                 </div>
               </div>
               <ResponsiveContainer width="100%" height={170}>
-                <LineChart data={loadData}>
+                <LineChart data={loadChartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
                   <XAxis dataKey="date" stroke="#71717a" fontSize={10} />
                   <YAxis stroke="#71717a" fontSize={10} />
@@ -1378,7 +1378,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
               </ResponsiveContainer>
               <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold mb-2 mt-5">Volume per sessione</div>
               <ResponsiveContainer width="100%" height={150}>
-                <BarChart data={loadData}>
+                <BarChart data={loadChartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
                   <XAxis dataKey="date" stroke="#71717a" fontSize={10} />
                   <YAxis stroke="#71717a" fontSize={10} />
