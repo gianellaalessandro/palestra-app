@@ -273,6 +273,21 @@ useEffect(() => {
       if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [view.clientId]: rows.map(mapSupabaseMeasurement) } }));
       const { data: wrows } = await supabase.from('workouts').select('*').eq('athlete_id', view.clientId).order('created_at', { ascending: false });
       if (wrows) setData(d => ({ ...d, workouts: { ...d.workouts, [view.clientId]: wrows.map(mapSupabaseWorkout) } }));
+      const { data: srows } = await supabase.from('workout_sessions').select('*').eq('athlete_id', view.clientId).order('date', { ascending: true });
+      if (srows) {
+        const grouped = {};
+        srows.forEach(s => {
+          const wid = s.workout_id;
+          if (!grouped[wid]) grouped[wid] = [];
+          grouped[wid].push({
+            id: s.id,
+            date: s.date,
+            durationSec: (s.duration_minutes || 0) * 60,
+            exerciseLogs: s.exercises_data || [],
+          });
+        });
+        setData(d => ({ ...d, sessions: { ...d.sessions, [view.clientId]: grouped } }));
+      }
     };
     load();
   }, [view.name, view.clientId]);
@@ -1151,7 +1166,7 @@ function ClientView({ client, measurements, workouts, sessions, nutritionLog, nu
       </div>
 
       {tab === 'overview' && (
-        <OverviewTab latest={latest} measurements={sortedMeas} workouts={workouts} />
+        <OverviewTab latest={latest} measurements={sortedMeas} workouts={workouts} sessions={sessions} />
       )}
       {tab === 'measurements' && (
         <MeasurementsTab measurements={sortedMeas} onNew={onNewMeasurement} onDelete={onDeleteMeasurement} onEdit={onEditMeasurement} />
@@ -1175,7 +1190,34 @@ function ClientView({ client, measurements, workouts, sessions, nutritionLog, nu
 }
 
 // ---------- OVERVIEW TAB ----------
-function OverviewTab({ latest, measurements, workouts }) {
+function OverviewTab({ latest, measurements, workouts, sessions }) {
+  // ---- Dati andamento carichi dalle sessioni ----
+  const allSessions = Object.values(sessions || {}).flat()
+    .sort((a, b) => new Date(a.date) - new Date(b.date));
+  const exerciseNames = [...new Set(
+    allSessions.flatMap(s => (s.exerciseLogs || []).map(e => e.name)).filter(Boolean)
+  )];
+  const [selectedEx, setSelectedEx] = useState(exerciseNames[0] || null);
+  const loadData = exerciseNames.length > 0 ? allSessions.map(s => {
+    const ex = (s.exerciseLogs || []).find(e => e.name === selectedEx);
+    let maxW = 0, vol = 0;
+    if (ex) {
+      (ex.sets || []).forEach(set => {
+        const w = parseFloat(set.weight) || 0;
+        const r = parseFloat(set.reps) || 0;
+        if (w > maxW) maxW = w;
+        vol += w * r;
+      });
+    }
+    return {
+      date: new Date(s.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
+      maxWeight: maxW,
+      volume: vol,
+    };
+  }).filter(p => p.maxWeight > 0 || p.volume > 0) : [];
+  const loadFirst = loadData[0]?.maxWeight || 0;
+  const loadLast = loadData[loadData.length - 1]?.maxWeight || 0;
+  const loadDelta = loadLast - loadFirst;
   const chartData = measurements
     .map(m => ({
       date: new Date(m.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
