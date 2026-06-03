@@ -1214,7 +1214,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
       maxWeight: maxW,
       volume: vol,
     };
-  }).}).filter(p => p.maxWeight > 0 || p.volume > 0) : [];
+  }).filter(p => p.maxWeight > 0 || p.volume > 0) : [];
   const loadFirst = loadChartData[0]?.maxWeight || 0;
   const loadLast = loadChartData[loadChartData.length - 1]?.maxWeight || 0;
   const loadDelta = loadLast - loadFirst;
