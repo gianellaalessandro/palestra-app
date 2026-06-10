@@ -102,57 +102,80 @@ function fmtDate(s) {
 
 function ScannerModal({ onResult, onClose }) {
   const videoRef = useRef(null);
-  const readerRef = useRef(null);
+  const canvasRef = useRef(null);
+  const streamRef = useRef(null);
+  const rafRef = useRef(null);
   const [status, setStatus] = useState('start');
-  const [errorMsg, setErrorMsg] = useState('');
   const [manualCode, setManualCode] = useState('');
-  const [showManual, setShowManual] = useState(false); 
+  const [showManual, setShowManual] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    const loadAndStart = async () => {
-      if (!window.ZXingBrowser) {
-        await new Promise((resolve, reject) => {
-          const script = document.createElement('script');
-          script.src = 'https://unpkg.com/@zxing/browser@0.1.5/umd/index.min.js';
-          script.onload = resolve;
-          script.onerror = reject;
-          document.head.appendChild(script);
-        });
-      }
-      if (cancelled) return;
+    const start = async () => {
       try {
-        const codeReader = new window.ZXingBrowser.BrowserMultiFormatReader();
-        readerRef.current = codeReader;
-        const devices = await window.ZXingBrowser.BrowserMultiFormatReader.listVideoInputDevices();
-        const device = devices.find(d => /back|rear|environment/i.test(d.label)) || devices[devices.length - 1];
-        const deviceId = device?.deviceId || undefined;
-        setStatus('scanning');
-        await codeReader.decodeFromVideoDevice(deviceId, videoRef.current, async (result, err) => {
-          if (cancelled) return;
-          if (result) {
-            codeReader.reset();
-            cancelled = true;
-            await lookupBarcode(result.getText());
-          }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
         });
+        if (cancelled) { stream.getTracks().forEach(t => t.stop()); return; }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play();
+          setStatus('scanning');
+          scanLoop(cancelled);
+        }
       } catch (e) {
         if (!cancelled) {
           setStatus('error');
-          setErrorMsg('Fotocamera non accessibile. Controlla i permessi nelle impostazioni.');
           setShowManual(true);
         }
       }
     };
-    loadAndStart();
+
+    const scanLoop = (cancelledRef) => {
+      const tick = async () => {
+        if (cancelledRef) return;
+        const video = videoRef.current;
+        const canvas = canvasRef.current;
+        if (!video || !canvas || video.readyState < 2) {
+          rafRef.current = requestAnimationFrame(tick);
+          return;
+        }
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0);
+        try {
+          if ('BarcodeDetector' in window) {
+            const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+            const codes = await detector.detect(canvas);
+            if (codes.length > 0) {
+              cancelled = true;
+              stopCamera();
+              await lookupBarcode(codes[0].rawValue);
+              return;
+            }
+          }
+        } catch {}
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    start();
     return () => {
       cancelled = true;
-      if (readerRef.current) {
-        try { readerRef.current.reset(); } catch {}
-        readerRef.current = null;
-      }
+      stopCamera();
     };
   }, []);
+
+  const stopCamera = () => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
+  };
 
   const lookupBarcode = async (barcode) => {
     setStatus('loading');
@@ -184,20 +207,42 @@ function ScannerModal({ onResult, onClose }) {
   const handleManualLookup = async () => {
     const code = manualCode.trim().replace(/\D/g, '');
     if (code.length < 8) return;
+    stopCamera();
     await lookupBarcode(code);
   };
 
-  const retryScanner = () => {
-    setStatus('start');
-    setErrorMsg('');
-    setShowManual(false);
-    if (readerRef.current) { try { readerRef.current.reset(); } catch {} }
+  // Fallback per Safari: input file con fotocamera
+  const handleFileInput = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStatus('loading');
+    try {
+      const img = document.createElement('img');
+      const url = URL.createObjectURL(file);
+      img.src = url;
+      await new Promise(r => { img.onload = r; });
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width; canvas.height = img.height;
+      canvas.getContext('2d').drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      if ('BarcodeDetector' in window) {
+        const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+        const codes = await detector.detect(canvas);
+        if (codes.length > 0) { await lookupBarcode(codes[0].rawValue); return; }
+      }
+      setStatus('notfound');
+      setShowManual(true);
+    } catch {
+      setStatus('notfound');
+      setShowManual(true);
+    }
   };
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 20000, display: 'flex', flexDirection: 'column', fontFamily: 'Manrope, sans-serif' }}>
+      <canvas ref={canvasRef} style={{ display: 'none' }} />
       <div style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: '12px', background: 'rgba(0,0,0,0.8)', borderBottom: '1px solid #27272a', flexShrink: 0 }}>
-        <button onClick={onClose} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '20px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
+        <button onClick={() => { stopCamera(); onClose(); }} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '20px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
         <div>
           <div style={{ color: 'white', fontWeight: 'bold', fontSize: '15px' }}>📷 Scansiona barcode</div>
           <div style={{ color: '#a1a1aa', fontSize: '11px' }}>Inquadra il codice del prodotto</div>
@@ -209,6 +254,10 @@ function ScannerModal({ onResult, onClose }) {
           <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
             <div style={{ width: '260px', height: '160px', border: '3px solid #ef4444', borderRadius: '12px', boxShadow: '0 0 0 9999px rgba(0,0,0,0.5)' }} />
             <div style={{ color: 'white', fontSize: '13px', marginTop: '20px', textShadow: '0 1px 4px rgba(0,0,0,0.9)' }}>Avvicina il telefono al barcode</div>
+            <label style={{ marginTop: '16px', padding: '10px 20px', background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: '8px', color: 'white', fontSize: '13px', cursor: 'pointer', pointerEvents: 'auto' }}>
+              📸 Scatta foto del barcode
+              <input type="file" accept="image/*" capture="environment" onChange={handleFileInput} style={{ display: 'none' }} />
+            </label>
           </div>
         )}
         {status === 'loading' && (
@@ -224,17 +273,20 @@ function ScannerModal({ onResult, onClose }) {
             <div style={{ color: 'white', fontSize: '14px' }}>Avvio fotocamera...</div>
           </div>
         )}
-        {(status === 'error' || status === 'notfound') && (
+        {status === 'error' && (
           <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.95)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px', gap: '16px' }}>
-            <div style={{ fontSize: '40px' }}>{status === 'notfound' ? '😕' : '⚠️'}</div>
-            <div style={{ color: '#fca5a5', fontSize: '14px', textAlign: 'center', lineHeight: 1.5 }}>
-              {status === 'notfound' ? 'Prodotto non trovato nel database. Inserisci il codice manualmente.' : errorMsg}
-            </div>
-            {status === 'notfound' && (
-              <button onClick={retryScanner} style={{ padding: '10px 20px', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '8px', color: 'white', fontSize: '13px', cursor: 'pointer' }}>
-                🔄 Riprova scansione
-              </button>
-            )}
+            <div style={{ fontSize: '40px' }}>📸</div>
+            <div style={{ color: '#fca5a5', fontSize: '14px', textAlign: 'center', lineHeight: 1.5 }}>Fotocamera non disponibile.<br/>Scatta una foto o inserisci il codice.</div>
+            <label style={{ padding: '12px 24px', background: '#ef4444', border: 'none', borderRadius: '10px', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: 'pointer' }}>
+              📸 Scatta foto barcode
+              <input type="file" accept="image/*" capture="environment" onChange={handleFileInput} style={{ display: 'none' }} />
+            </label>
+          </div>
+        )}
+        {status === 'notfound' && (
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.95)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px', gap: '16px' }}>
+            <div style={{ fontSize: '40px' }}>😕</div>
+            <div style={{ color: '#fca5a5', fontSize: '14px', textAlign: 'center', lineHeight: 1.5 }}>Prodotto non trovato.<br/>Inserisci il codice manualmente.</div>
           </div>
         )}
       </div>
