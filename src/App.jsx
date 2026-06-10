@@ -1935,7 +1935,8 @@ function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary
   const [exercises, setExercises] = useState(workout?.exercises || [{ name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '' }]);
   const [pickerOpen, setPickerOpen] = useState(null); // null or exercise index
 
-  const addSuperset = () => setExercises(ex => { const g = Date.now(); return [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', supersetGroup: g, supersetPair: false }, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', supersetGroup: g, supersetPair: true }]; });   const addEx = () => setExercises(ex => [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '' }]);
+const addSuperset = () => setExercises(ex => { const g = Date.now(); return [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', supersetGroup: g, supersetPair: false }, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', supersetGroup: g, supersetPair: true }]; });
+  const addEx = () => setExercises(ex => [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '' }]);
   const updEx = (i, k, v) => setExercises(ex => ex.map((e, idx) => idx === i ? { ...e, [k]: v } : e));
   const delEx = (i) => setExercises(ex => ex.filter((_, idx) => idx !== i));
 
@@ -2046,9 +2047,14 @@ function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary
         ))}
       </div>
 
-      <button onClick={addEx} className="w-full mt-3 py-2.5 rounded-xl border border-dashed border-zinc-700 text-zinc-400 text-sm flex items-center justify-center gap-2">
-        <Plus className="w-4 h-4" /> Aggiungi esercizio
-      </button>
+      <div className="flex gap-2 mt-3">
+        <button onClick={addEx} className="flex-1 py-2.5 rounded-xl border border-dashed border-zinc-700 text-zinc-400 text-sm flex items-center justify-center gap-2">
+          <Plus className="w-4 h-4" /> Aggiungi esercizio
+        </button>
+        <button onClick={addSuperset} className="flex-1 py-2.5 rounded-xl border border-dashed border-amber-500/40 text-amber-400 text-sm flex items-center justify-center gap-2">
+          <Plus className="w-4 h-4" /> Aggiungi alternato
+        </button>
+      </div>      
 
       {/* Sticky save bar */}
       <div className="fixed bottom-0 left-0 right-0 z-20 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800 px-4 py-3">
