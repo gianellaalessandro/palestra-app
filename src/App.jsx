@@ -1935,7 +1935,7 @@ function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary
   const [exercises, setExercises] = useState(workout?.exercises || [{ name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '' }]);
   const [pickerOpen, setPickerOpen] = useState(null); // null or exercise index
 
-  const addEx = () => setExercises(ex => [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '' }]);
+  const addSuperset = () => setExercises(ex => { const g = Date.now(); return [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', supersetGroup: g, supersetPair: false }, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', supersetGroup: g, supersetPair: true }]; });   const addEx = () => setExercises(ex => [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '' }]);
   const updEx = (i, k, v) => setExercises(ex => ex.map((e, idx) => idx === i ? { ...e, [k]: v } : e));
   const delEx = (i) => setExercises(ex => ex.filter((_, idx) => idx !== i));
 
