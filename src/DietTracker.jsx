@@ -106,7 +106,7 @@ function ScannerModal({ onResult, onClose }) {
   const [status, setStatus] = useState('start');
   const [errorMsg, setErrorMsg] = useState('');
   const [manualCode, setManualCode] = useState('');
-  const [showManual, setShowManual] = useState(false);
+  const [showManual, setShowManual] = useState(false); 
 
   useEffect(() => {
     let cancelled = false;
