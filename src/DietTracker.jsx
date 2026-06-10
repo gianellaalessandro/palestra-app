@@ -102,12 +102,162 @@ function fmtDate(s) {
 
 function ScannerModal({ onResult, onClose }) {
   const videoRef = useRef(null);
-  const streamRef = useRef(null);
-  const detectingRef = useRef(true);
+  const readerRef = useRef(null);
   const [status, setStatus] = useState('start');
   const [errorMsg, setErrorMsg] = useState('');
   const [manualCode, setManualCode] = useState('');
   const [showManual, setShowManual] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadAndStart = async () => {
+      // Carica zxing via CDN se non è già caricato
+      if (!window.ZXingBrowser) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://unpkg.com/@zxing/browser@0.1.5/umd/index.min.js';
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.appendChild(script);
+        });
+      }
+      if (cancelled) return;
+      try {
+        const codeReader = new window.ZXingBrowser.BrowserMultiFormatReader();
+        readerRef.current = codeReader;
+        const devices = await window.ZXingBrowser.BrowserMultiFormatReader.listVideoInputDevices();
+        // Preferisci fotocamera posteriore
+        const device = devices.find(d => /back|rear|environment/i.test(d.label)) || devices[devices.length - 1];
+        const deviceId = device?.deviceId || undefined;
+        setStatus('scanning');
+        await codeReader.decodeFromVideoDevice(deviceId, videoRef.current, async (result, err) => {
+          if (cancelled) return;
+          if (result) {
+            codeReader.reset();
+            cancelled = true;
+            await lookupBarcode(result.getText());
+          }
+        });
+      } catch (e) {
+        if (!cancelled) {
+          setStatus('error');
+          setErrorMsg('Fotocamera non accessibile. Controlla i permessi nelle impostazioni.');
+          setShowManual(true);
+        }
+      }
+    };
+    loadAndStart();
+    return () => {
+      cancelled = true;
+      if (readerRef.current) {
+        try { readerRef.current.reset(); } catch {}
+        readerRef.current = null;
+      }
+    };
+  }, []);
+
+  const lookupBarcode = async (barcode) => {
+    setStatus('loading');
+    try {
+      const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json`);
+      const data = await res.json();
+      if (data.status === 1 && data.product) {
+        const pr = data.product;
+        const n = pr.nutriments || {};
+        const kcal = Math.round(n['energy-kcal_100g'] || n['energy-kcal'] || (n['energy_100g'] ? n['energy_100g'] / 4.184 : 0));
+        onResult({
+          n: (pr.product_name_it || pr.product_name || 'Prodotto scannerizzato').trim(),
+          kcal,
+          p: Math.round((n.proteins_100g || 0) * 10) / 10,
+          c: Math.round((n.carbohydrates_100g || 0) * 10) / 10,
+          f: Math.round((n.fat_100g || 0) * 10) / 10,
+        });
+        onClose();
+      } else {
+        setStatus('notfound');
+        setShowManual(true);
+      }
+    } catch {
+      setStatus('notfound');
+      setShowManual(true);
+    }
+  };
+
+  const handleManualLookup = async () => {
+    const code = manualCode.trim().replace(/\D/g, '');
+    if (code.length < 8) return;
+    await lookupBarcode(code);
+  };
+
+  const retryScanner = () => {
+    setStatus('start');
+    setErrorMsg('');
+    setShowManual(false);
+    if (readerRef.current) { try { readerRef.current.reset(); } catch {} }
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 20000, display: 'flex', flexDirection: 'column', fontFamily: 'Manrope, sans-serif' }}>
+      <div style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: '12px', background: 'rgba(0,0,0,0.8)', borderBottom: '1px solid #27272a', flexShrink: 0 }}>
+        <button onClick={onClose} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '20px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
+        <div>
+          <div style={{ color: 'white', fontWeight: 'bold', fontSize: '15px' }}>📷 Scansiona barcode</div>
+          <div style={{ color: '#a1a1aa', fontSize: '11px' }}>Inquadra il codice del prodotto</div>
+        </div>
+      </div>
+      <div style={{ flex: 1, position: 'relative', overflow: 'hidden', background: '#000' }}>
+        <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        {status === 'scanning' && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+            <div style={{ width: '260px', height: '160px', border: '3px solid #ef4444', borderRadius: '12px', boxShadow: '0 0 0 9999px rgba(0,0,0,0.5)' }} />
+            <div style={{ color: 'white', fontSize: '13px', marginTop: '20px', textShadow: '0 1px 4px rgba(0,0,0,0.9)' }}>
+              Avvicina il telefono al barcode
+            </div>
+          </div>
+        )}
+        {status === 'loading' && (
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.9)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px' }}>
+            <div style={{ fontSize: '32px' }}>🔍</div>
+            <div style={{ color: 'white', fontSize: '16px', fontWeight: 'bold' }}>Cercando il prodotto...</div>
+            <div style={{ color: '#a1a1aa', fontSize: '12px' }}>Connessione a Open Food Facts</div>
+          </div>
+        )}
+        {status === 'start' && (
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.9)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px' }}>
+            <div style={{ fontSize: '32px' }}>⏳</div>
+            <div style={{ color: 'white', fontSize: '14px' }}>Avvio fotocamera...</div>
+          </div>
+        )}
+        {(status === 'error' || status === 'notfound') && (
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.95)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px', gap: '16px' }}>
+            <div style={{ fontSize: '40px' }}>{status === 'notfound' ? '😕' : '⚠️'}</div>
+            <div style={{ color: '#fca5a5', fontSize: '14px', textAlign: 'center', lineHeight: 1.5 }}>
+              {status === 'notfound' ? 'Prodotto non trovato nel database.\nInserisci il codice manualmente.' : errorMsg}
+            </div>
+            {status === 'notfound' && (
+              <button onClick={retryScanner} style={{ padding: '10px 20px', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '8px', color: 'white', fontSize: '13px', cursor: 'pointer' }}>
+                🔄 Riprova scansione
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {showManual && (
+        <div style={{ padding: '16px', background: '#0f0f12', borderTop: '1px solid #27272a', flexShrink: 0 }}>
+          <div style={{ fontSize: '11px', color: '#71717a', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '8px', fontWeight: 'bold' }}>INSERISCI CODICE A MANO</div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <input type="tel" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder="es. 8076809513388"
+              style={{ flex: 1, background: '#27272a', border: '1px solid #3f3f46', borderRadius: '8px', padding: '10px 12px', color: 'white', fontSize: '14px', outline: 'none' }} />
+            <button onClick={handleManualLookup} disabled={manualCode.trim().replace(/\D/g, '').length < 8 || status === 'loading'}
+              style={{ padding: '10px 16px', background: '#ef4444', border: 'none', borderRadius: '8px', color: 'white', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer', opacity: manualCode.trim().replace(/\D/g, '').length < 8 ? 0.5 : 1, flexShrink: 0 }}>
+              Cerca
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
   useEffect(() => {
     startCamera();
