@@ -1858,9 +1858,7 @@ const [uploading, setUploading] = useState(false);
       </div>
 
       {/* Sticky save bar */}
-     border-zinc-800 px-4 pt-3" style={{paddingBottom: 'max(12px, env(safe-area-inset-bottom))'}}>
-        <div className="max-w-3xl mx-auto flex gap-3">
-          <button onClick={onCancel}
+    <div className="fixed bottom-0 left-0 right-0 z-20 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800 px-4 pt-3" style={{paddingBottom: 'max(12px, env(safe-area-inset-bottom))'}}>
         <div className="max-w-3xl mx-auto flex gap-2">
           <button onClick={onCancel} className="flex-1 py-3 rounded-xl border border-zinc-800 text-zinc-300 font-semibold">Annulla</button>
           <button onClick={submit} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/30">
