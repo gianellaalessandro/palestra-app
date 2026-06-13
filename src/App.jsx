@@ -783,8 +783,8 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
       </div>
     </div>
   );
-  
-
+  }
+            
   // ----------- HOME VIEW -----------
 function HomeView({ clients, measurements, workouts, messages, checkIns, search, setSearch, onOpen, onAdd, onOpenMessages, onOpenCheckIns }) {
   const [tipoFilter, setTipoFilter] = useState('all');
