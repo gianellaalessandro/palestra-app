@@ -613,7 +613,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             </div>
             <div className="text-left">
               <div style={{ fontFamily: styles.fontHeading, fontSize: '18px', lineHeight: 1, letterSpacing: '0.08em' }} className="text-red-500">
-                PREPARATORE
+                TRAINER
               </div>
               <div className="text-[10px] text-zinc-400 uppercase tracking-[0.2em]">Alessandro Gianella</div>
             </div>
@@ -2253,7 +2253,7 @@ function WorkoutView({ workout, sessions, onEdit, onBack, onStart, onDeleteSessi
       <div class="header">
         <img class="logo" src="${LOGO_DATA_URL}" alt="" />
         <div>
-          <div class="brand">PREPARATORE</div>
+          <div class="brand"> TRAINER</div>
           <div class="brand-sub">Alessandro Gianella</div>
         </div>
       </div>
@@ -2270,7 +2270,7 @@ function WorkoutView({ workout, sessions, onEdit, onBack, onStart, onDeleteSessi
         <thead><tr><th>#</th><th>Esercizio</th><th style="text-align:center;">Serie × Rip.</th></tr></thead>
         <tbody>${exHtml}</tbody>
       </table>
-      <div class="footer">Scheda personalizzata · Preparatore Alessandro Gianella · stampata il ${new Date().toLocaleDateString('it-IT')}</div>
+      <div class="brand">TRAINER</div>
       <script>setTimeout(()=>{window.print();},300);</script>
       </body></html>`;
     win.document.write(html);
