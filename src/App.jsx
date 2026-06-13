@@ -3931,5 +3931,5 @@ function Bar({ label, v }) {
   );
 }
 
-export default App;
+
 
