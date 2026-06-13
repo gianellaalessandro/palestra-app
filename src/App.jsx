@@ -3930,3 +3930,6 @@ function Bar({ label, v }) {
     </div>
   );
 }
+
+export default App;
+
