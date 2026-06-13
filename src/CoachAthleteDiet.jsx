@@ -25,7 +25,21 @@ export default function CoachAthleteDiet({ athleteId, athleteName, onClose }) {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { load(); }, [date]);
+  useEffect(() => {
+  load();
+
+  const channel = supabase
+    .channel(`realtime-diet-${athleteId}-${date}`)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'food_log',
+      filter: `user_id=eq.${athleteId}`,
+    }, () => load())
+    .subscribe();
+
+  return () => { supabase.removeChannel(channel); };
+}, [date]);
 
   const load = async () => {
     setLoading(true);
