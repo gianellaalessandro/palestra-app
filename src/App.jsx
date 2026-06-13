@@ -516,7 +516,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     console.error('Errore eliminazione sessione:', err);
   }
 };
-    // 2) Salvataggio su Supabase
+  // 2) Salvataggio su Supabase
     try {
       const { error } = await supabase.from('workout_sessions').insert({
         athlete_id: clientId,
@@ -535,6 +535,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     const byClient = d.sessions[clientId] || {};
     const list = (byClient[workoutId] || []).filter(s => s.id !== sessionId);
     return { ...d, sessions: { ...d.sessions, [clientId]: { ...byClient, [workoutId]: list } } };
+  });
   });
 
   // ---- Nutrition mutators ----
