@@ -531,12 +531,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     }
   };
 
-  const deleteSession = (clientId, workoutId, sessionId) => setData(d => {
-    const byClient = d.sessions[clientId] || {};
-    const list = (byClient[workoutId] || []).filter(s => s.id !== sessionId);
-    return { ...d, sessions: { ...d.sessions, [clientId]: { ...byClient, [workoutId]: list } } };
-  });
-  });
+ 
 
   // ---- Nutrition mutators ----
   const addFood = (f) => setData(d => ({ ...d, foods: [...d.foods, { ...f, id: uid(), custom: true }] }));
