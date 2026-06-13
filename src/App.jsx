@@ -268,29 +268,104 @@ useEffect(() => {
   
   useEffect(() => {
   if (view.name !== 'client' || !view.clientId) return;
-    const load = async () => { 
-      const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', view.clientId).order('date', { ascending: true });
-      if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [view.clientId]: rows.map(mapSupabaseMeasurement) } }));
-      const { data: wrows } = await supabase.from('workouts').select('*').eq('athlete_id', view.clientId).order('created_at', { ascending: false });
-      if (wrows) setData(d => ({ ...d, workouts: { ...d.workouts, [view.clientId]: wrows.map(mapSupabaseWorkout) } }));
-      const { data: srows } = await supabase.from('workout_sessions').select('*').eq('athlete_id', view.clientId).order('date', { ascending: true });
-      if (srows) {
-        const grouped = {};
-        srows.forEach(s => {
-          const wid = s.workout_id;
-          if (!grouped[wid]) grouped[wid] = [];
-          grouped[wid].push({
-            id: s.id,
-            date: s.date,
-            durationSec: (s.duration_minutes || 0) * 60,
-            exerciseLogs: s.exercises_data || [],
-          });
+    // ---- REALTIME: aggiornamento atleti in tempo reale ----
+useEffect(() => {
+  let channel;
+  const setupRealtime = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    channel = supabase
+      .channel('realtime-profiles')
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'profiles',
+        filter: `coach_id=eq.${user.id}`,
+      }, () => {
+        // Ricarica atleti quando cambia qualcosa
+        supabase.from('profiles').select('*').eq('coach_id', user.id).then(({ data: athletes }) => {
+          if (!athletes) return;
+          const mapped = athletes.map(a => ({
+            id: a.id, name: a.name || '', surname: a.surname || '',
+            clientCode: '', dob: a.dob || '', gender: a.gender || '',
+            phone: a.phone || '', notes: a.notes || '',
+            tipo: a.tipo || 'online', checkInEnabled: false,
+            createdAt: new Date(a.created_at || Date.now()).getTime(),
+            fromSupabase: true,
+          }));
+          setData(d => ({
+            ...d,
+            clients: [...(d.clients || []).filter(c => !c.fromSupabase), ...mapped],
+          }));
         });
-        setData(d => ({ ...d, sessions: { ...d.sessions, [view.clientId]: grouped } }));
-      }
-    };
-    load();
-  }, [view.name, view.clientId]);
+      })
+      .subscribe();
+  };
+  setupRealtime();
+  return () => { if (channel) supabase.removeChannel(channel); };
+}, []);
+  useEffect(() => {
+  if (view.name !== 'client' || !view.clientId) return;
+  const clientId = view.clientId;
+
+  // Fetch iniziale
+  const load = async () => {
+    const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+    if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
+
+    const { data: wrows } = await supabase.from('workouts').select('*').eq('athlete_id', clientId).order('created_at', { ascending: false });
+    if (wrows) setData(d => ({ ...d, workouts: { ...d.workouts, [clientId]: wrows.map(mapSupabaseWorkout) } }));
+
+    const { data: srows } = await supabase.from('workout_sessions').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+    if (srows) {
+      const grouped = {};
+      srows.forEach(s => {
+        const wid = s.workout_id;
+        if (!grouped[wid]) grouped[wid] = [];
+        grouped[wid].push({
+          id: s.id,
+          date: s.date,
+          durationSec: (s.duration_minutes || 0) * 60,
+          exerciseLogs: s.exercises_data || [],
+        });
+      });
+      setData(d => ({ ...d, sessions: { ...d.sessions, [clientId]: grouped } }));
+    }
+  };
+  load();
+
+  // Realtime per questo atleta
+  const reloadMeasurements = async () => {
+    const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+    if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
+  };
+  const reloadWorkouts = async () => {
+    const { data: wrows } = await supabase.from('workouts').select('*').eq('athlete_id', clientId).order('created_at', { ascending: false });
+    if (wrows) setData(d => ({ ...d, workouts: { ...d.workouts, [clientId]: wrows.map(mapSupabaseWorkout) } }));
+  };
+  const reloadSessions = async () => {
+    const { data: srows } = await supabase.from('workout_sessions').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+    if (srows) {
+      const grouped = {};
+      srows.forEach(s => {
+        const wid = s.workout_id;
+        if (!grouped[wid]) grouped[wid] = [];
+        grouped[wid].push({ id: s.id, date: s.date, durationSec: (s.duration_minutes || 0) * 60, exerciseLogs: s.exercises_data || [] });
+      });
+      setData(d => ({ ...d, sessions: { ...d.sessions, [clientId]: grouped } }));
+    }
+  };
+
+  const channel = supabase
+    .channel(`realtime-client-${clientId}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'measurements', filter: `athlete_id=eq.${clientId}` }, reloadMeasurements)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'workouts', filter: `athlete_id=eq.${clientId}` }, reloadWorkouts)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'workout_sessions', filter: `athlete_id=eq.${clientId}` }, reloadSessions)
+    .subscribe();
+
+  return () => { supabase.removeChannel(channel); };
+}, [view.name, view.clientId]);
   if (!data) return (
     <div className="min-h-screen bg-zinc-950 text-red-500 flex items-center justify-center" style={{ fontFamily: styles.fontBody }}>
       Caricamento...
@@ -399,14 +474,48 @@ const addMeasurement = async (clientId, m) => {
   };
 
 const saveSession = async (clientId, workoutId, session) => {
-    // 1) Salvataggio locale immediato (UI reattiva)
-    setData(d => {
-      const byClient = d.sessions[clientId] || {};
-      const list = byClient[workoutId] || [];
-      const exists = list.find(s => s.id === session.id);
-      const next = exists ? list.map(s => s.id === session.id ? session : s) : [...list, session];
-      return { ...d, sessions: { ...d.sessions, [clientId]: { ...byClient, [workoutId]: next } } };
-    });
+  // 1) Salvataggio locale immediato (UI reattiva)
+  setData(d => {
+    const byClient = d.sessions[clientId] || {};
+    const list = byClient[workoutId] || [];
+    const exists = list.find(s => s.id === session.id);
+    const next = exists ? list.map(s => s.id === session.id ? session : s) : [...list, session];
+    return { ...d, sessions: { ...d.sessions, [clientId]: { ...byClient, [workoutId]: next } } };
+  });
+  // 2) Salvataggio su Supabase (upsert per evitare duplicati)
+  try {
+    const payload = {
+      athlete_id: clientId,
+      workout_id: workoutId,
+      date: session.date ? session.date.slice(0, 10) : new Date().toISOString().slice(0, 10),
+      duration_minutes: session.durationSec ? Math.round(session.durationSec / 60) : null,
+      exercises_data: session.exerciseLogs || [],
+    };
+    // Se la sessione ha già un UUID reale da Supabase, aggiorniamo; altrimenti inseriamo
+    if (session.id && session.id.includes('-')) {
+      await supabase.from('workout_sessions').update(payload).eq('id', session.id);
+    } else {
+      await supabase.from('workout_sessions').insert(payload);
+    }
+  } catch (err) {
+    console.error('Errore salvataggio sessione:', err);
+  }
+};
+
+const deleteSession = async (clientId, workoutId, sessionId) => {
+  // 1) Rimuovi localmente
+  setData(d => {
+    const byClient = d.sessions[clientId] || {};
+    const list = (byClient[workoutId] || []).filter(s => s.id !== sessionId);
+    return { ...d, sessions: { ...d.sessions, [clientId]: { ...byClient, [workoutId]: list } } };
+  });
+  // 2) Elimina da Supabase
+  try {
+    await supabase.from('workout_sessions').delete().eq('id', sessionId);
+  } catch (err) {
+    console.error('Errore eliminazione sessione:', err);
+  }
+};
     // 2) Salvataggio su Supabase
     try {
       const { error } = await supabase.from('workout_sessions').insert({
