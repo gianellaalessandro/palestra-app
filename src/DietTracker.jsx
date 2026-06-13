@@ -319,7 +319,21 @@ export default function DietTracker({ userId, onClose }) {
 
   const date = todayStr();
 
-  useEffect(() => { loadEntries(); }, []);
+  useEffect(() => {
+  loadEntries();
+
+  const channel = supabase
+    .channel(`realtime-diettracker-${userId}-${date}`)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'food_log',
+      filter: `user_id=eq.${userId}`,
+    }, () => loadEntries())
+    .subscribe();
+
+  return () => { supabase.removeChannel(channel); };
+}, [date]);
 
   const loadEntries = async () => {
     setLoading(true);
