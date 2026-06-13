@@ -516,21 +516,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     console.error('Errore eliminazione sessione:', err);
   }
 };
-  // 2) Salvataggio su Supabase
-    try {
-      const { error } = await supabase.from('workout_sessions').insert({
-        athlete_id: clientId,
-        workout_id: workoutId,
-        date: session.date ? session.date.slice(0, 10) : new Date().toISOString().slice(0, 10),
-        duration_minutes: session.durationSec ? Math.round(session.durationSec / 60) : null,
-        exercises_data: session.exerciseLogs || [],
-      });
-      if (error) console.error('Errore salvataggio sessione:', error);
-    } catch (err) {
-      console.error('Errore salvataggio sessione:', err);
-    }
-  };
-
+ 
  
 
   // ---- Nutrition mutators ----
