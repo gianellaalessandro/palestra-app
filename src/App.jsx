@@ -268,6 +268,7 @@ useEffect(() => {
   
   useEffect(() => {
   if (view.name !== 'client' || !view.clientId) return;
+    }, []);
     // ---- REALTIME: aggiornamento atleti in tempo reale ----
 useEffect(() => {
   let channel;
