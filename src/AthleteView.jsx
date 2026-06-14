@@ -584,14 +584,13 @@ export default function AthleteView() {
   const email = session?.user?.email || '';
   const athleteId = session?.user?.id;
 
-  const sections = [
-    { icon: '💪', title: 'I MIEI ALLENAMENTI', description: 'Le tue schede personalizzate', color: '#ef4444', coming: false, key: 'workouts' },
-    { icon: '🍎', title: 'LA MIA DIETA', description: 'Conta calorie e macro', color: '#10b981', coming: false, key: 'diet' },
-    { icon: '📊', title: 'I MIEI PROGRESSI', description: 'Misurazioni e foto', color: '#3b82f6', coming: false, key: 'progress' },
-    { icon: '❤️', title: 'CHECK-IN', description: 'Come stai oggi?', color: '#f59e0b', coming: true },
-    { icon: '💬', title: 'MESSAGGI COACH', description: 'Scrivi al tuo coach', color: '#8b5cf6', coming: true },
+const sections = [
+    { svg: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="10" width="4" height="4" rx="1"/><rect x="19" y="10" width="4" height="4" rx="1"/><rect x="5" y="8" width="3" height="8" rx="1"/><rect x="16" y="8" width="3" height="8" rx="1"/><line x1="8" y1="12" x2="16" y2="12"/></svg>, title: 'I MIEI ALLENAMENTI', description: 'Le tue schede personalizzate', color: '#ef4444', coming: false, key: 'workouts' },
+    { svg: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2" strokeLinecap="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>, title: 'LA MIA DIETA', description: 'Conta calorie e macro', color: '#22c55e', coming: false, key: 'diet' },
+    { svg: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>, title: 'I MIEI PROGRESSI', description: 'Misurazioni e foto', color: '#3b82f6', coming: false, key: 'progress' },
+    { svg: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2" strokeLinecap="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>, title: 'CHECK-IN', description: 'Come stai oggi?', color: '#f59e0b', coming: true },
+    { svg: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>, title: 'MESSAGGI COACH', description: 'Scrivi al tuo coach', color: '#8b5cf6', coming: true },
   ];
-
   return (
     <div style={{ minHeight: '100vh', background: '#09090b', color: 'white', fontFamily: 'Manrope, sans-serif', paddingBottom: '100px' }}>
       {openSection === 'workouts' && (
