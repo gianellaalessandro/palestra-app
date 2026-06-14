@@ -179,6 +179,7 @@ const mapSupabaseWorkout = (row) => ({
   name: row.name,
   description: row.description || '',
   validityDays: row.validity_days || 30,
+  frequency: row.frequency || 3,
   exercises: row.exercises || [],
   createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
   expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : null,
