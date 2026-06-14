@@ -451,6 +451,7 @@ const addMeasurement = async (clientId, m) => {
       name: w.name,
       description: w.description || null,
       validity_days: w.validityDays || 30,
+      frequency: w.frequency || 3,
       exercises: w.exercises || [],
       expires_at: w.expiresAt ? new Date(w.expiresAt).toISOString() : null,
       updated_at: new Date().toISOString(),
@@ -2025,6 +2026,7 @@ function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary
   const [name, setName] = useState(workout?.name || '');
   const [description, setDescription] = useState(workout?.description || '');
   const [validityDays, setValidityDays] = useState(workout?.validityDays || 45);
+  const [frequency, setFrequency] = useState(workout?.frequency || 3);
   const [exercises, setExercises] = useState(workout?.exercises || [{ name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '' }]);
   const [pickerOpen, setPickerOpen] = useState(null); // null or exercise index
 
@@ -2056,6 +2058,7 @@ const addSuperset = () => setExercises(ex => { const g = Date.now(); return [...
       name,
       description,
       validityDays,
+      frequency,
       createdAt,
       expiresAt,
       exercises: cleaned,
@@ -2091,6 +2094,25 @@ const addSuperset = () => setExercises(ex => { const g = Date.now(); return [...
           </div>
           <div className="text-[10px] text-zinc-500 mt-1.5">
             Allo scadere il cliente non vedrà più la scheda e dovrà contattarti per il rinnovo.
+          </div>
+          <label className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5 block mt-4">
+            Frequenza settimanale
+          </label>
+          <div className="grid grid-cols-7 gap-1.5">
+            {[1, 2, 3, 4, 5, 6, 7].map(n => (
+              <button
+                key={n}
+                onClick={() => setFrequency(n)}
+                className={`py-2.5 rounded-lg text-xs font-bold transition ${frequency === n
+                  ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
+                  : 'bg-zinc-800/60 text-zinc-400 hover:bg-zinc-800'}`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          <div className="text-[10px] text-zinc-500 mt-1.5">
+            Quante volte a settimana l'atleta deve eseguire questa scheda.
           </div>
         </div>
       </div>
