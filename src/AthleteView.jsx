@@ -584,6 +584,55 @@ function AthleteWorkouts({ athleteId, onClose }) {
                     <div style={{ fontSize: '12px', color: '#71717a' }}>
                       <span style={{ color: '#d4d4d8', fontWeight: 'bold' }}>{wSessions.length}</span> sessioni
                     </div>
+                    const [weekDone, setWeekDone] = useState(0);
+  const [weekTarget, setWeekTarget] = useState(3);
+  const [lastWeight, setLastWeight] = useState(null);
+  const [lastFat, setLastFat] = useState(null);
+  const [activeWorkoutName, setActiveWorkoutName] = useState(null);
+
+  useEffect(() => {
+    if (!athleteId) return;
+    const loadStats = async () => {
+      const now = new Date();
+      const day = (now.getDay() + 6) % 7;
+      const monday = new Date(now);
+      monday.setHours(0, 0, 0, 0);
+      monday.setDate(now.getDate() - day);
+      const mondayStr = monday.toISOString().slice(0, 10);
+
+      const { data: sess } = await supabase
+        .from('workout_sessions')
+        .select('date')
+        .eq('athlete_id', athleteId)
+        .gte('date', mondayStr);
+      setWeekDone((sess || []).length);
+
+      const { data: wk } = await supabase
+        .from('workouts')
+        .select('name, frequency')
+        .eq('athlete_id', athleteId)
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (wk && wk[0]) {
+        setWeekTarget(wk[0].frequency || 3);
+        setActiveWorkoutName(wk[0].name);
+      }
+
+      const { data: meas } = await supabase
+        .from('measurements')
+        .select('weight, fat_mass')
+        .eq('athlete_id', athleteId)
+        .order('date', { ascending: false })
+        .limit(1);
+      if (meas && meas[0]) {
+        setLastWeight(meas[0].weight);
+        setLastFat(meas[0].fat_mass);
+      }
+    };
+    loadStats();
+  }, [athleteId]);
+
+  const ringPct = weekTarget > 0 ? Math.min(100, Math.round((weekDone / weekTarget) * 100)) : 0;
                     {lastSession && (
                       <div style={{ fontSize: '12px', color: '#71717a' }}>
                         Ultima: <span style={{ color: '#d4d4d8' }}>{fmtDate(lastSession.date)}</span>
