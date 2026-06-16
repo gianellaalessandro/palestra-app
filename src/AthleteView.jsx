@@ -504,6 +504,55 @@ function AthleteWorkouts({ athleteId, onClose }) {
         <h1 style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '40px', lineHeight: 1, margin: '0 0 4px' }}>I MIEI ALLENAMENTI</h1>
         <p style={{ fontSize: '12px', color: '#71717a', margin: '0 0 24px' }}>Le tue schede personalizzate</p>
 
+        const [weekDone, setWeekDone] = useState(0);
+  const [weekTarget, setWeekTarget] = useState(3);
+  const [lastWeight, setLastWeight] = useState(null);
+  const [lastFat, setLastFat] = useState(null);
+  const [activeWorkoutName, setActiveWorkoutName] = useState(null);
+
+  useEffect(() => {
+    if (!athleteId) return;
+    const loadStats = async () => {
+      const now = new Date();
+      const day = (now.getDay() + 6) % 7;
+      const monday = new Date(now);
+      monday.setHours(0, 0, 0, 0);
+      monday.setDate(now.getDate() - day);
+      const mondayStr = monday.toISOString().slice(0, 10);
+
+      const { data: sess } = await supabase
+        .from('workout_sessions')
+        .select('date')
+        .eq('athlete_id', athleteId)
+        .gte('date', mondayStr);
+      setWeekDone((sess || []).length);
+
+      const { data: wk } = await supabase
+        .from('workouts')
+        .select('name, frequency')
+        .eq('athlete_id', athleteId)
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (wk && wk[0]) {
+        setWeekTarget(wk[0].frequency || 3);
+        setActiveWorkoutName(wk[0].name);
+      }
+
+      const { data: meas } = await supabase
+        .from('measurements')
+        .select('weight, fat_mass')
+        .eq('athlete_id', athleteId)
+        .order('date', { ascending: false })
+        .limit(1);
+      if (meas && meas[0]) {
+        setLastWeight(meas[0].weight);
+        setLastFat(meas[0].fat_mass);
+      }
+    };
+    loadStats();
+  }, [athleteId]);
+
+  const ringPct = weekTarget > 0 ? Math.min(100, Math.round((weekDone / weekTarget) * 100)) : 0;
         {loading && <div style={{ textAlign: 'center', padding: '40px', color: '#71717a', fontSize: '13px' }}>Caricamento…</div>}
 
         {!loading && workouts.length === 0 && (
