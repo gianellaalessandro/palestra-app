@@ -642,6 +642,7 @@ const sections = [
     { svg: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>, title: 'MESSAGGI COACH', description: 'Scrivi al tuo coach', color: '#8b5cf6', coming: true },
   ];
   return (
+    return (
     <div style={{ minHeight: '100vh', background: '#09090b', color: 'white', fontFamily: 'Manrope, sans-serif', paddingBottom: '100px' }}>
       {openSection === 'workouts' && (
         <AthleteWorkouts athleteId={athleteId} onClose={() => setOpenSection(null)} />
@@ -653,76 +654,88 @@ const sections = [
         <ProgressView athleteId={athleteId} onClose={() => setOpenSection(null)} />
       )}
 
-      <div style={{ padding: '24px 20px 16px', background: 'linear-gradient(180deg, rgba(239,68,68,0.15) 0%, transparent 100%)', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px' }}>
-          <div>
-            <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.25em', color: '#ef4444', fontWeight: 'bold', marginBottom: '4px' }}>Preparatore</div>
-            <div style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '22px', lineHeight: 0.9, letterSpacing: '0.04em' }}>ALESSANDRO GIANELLA</div>
-          </div>
-          <div style={{ width: '44px', height: '44px', borderRadius: '50%', background: 'linear-gradient(135deg, #ef4444, #b91c1c)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: '18px', boxShadow: '0 4px 12px rgba(239,68,68,0.3)' }}>
-            {firstName.charAt(0).toUpperCase()}
-          </div>
-        </div>
-        <div style={{ marginTop: '24px' }}>
-          <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#a1a1aa', marginBottom: '6px' }}>CIAO</div>
-          <h1 style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '52px', lineHeight: 0.9, letterSpacing: '0.02em', margin: 0, background: 'linear-gradient(180deg, #ffffff 0%, #a1a1aa 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>
-            {firstName.toUpperCase()}<br />{surname.toUpperCase()}
-          </h1>
-        </div>
+      {/* HEADER con logo */}
+      <div style={{ padding: '26px 20px 18px', textAlign: 'center', borderBottom: '1px solid #1c1c1e' }}>
+        <img src={LOGO_DATA_URL} alt="A.G TRAINER" style={{ width: '72px', height: '72px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #ef4444', margin: '0 auto 12px', display: 'block' }} />
+        <div style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '22px', letterSpacing: '0.12em', color: '#ef4444', lineHeight: 1 }}>A.G TRAINER</div>
+        <div style={{ fontSize: '10px', color: '#71717a', letterSpacing: '0.2em', textTransform: 'uppercase', marginTop: '2px' }}>PERSONAL TRAINER</div>
       </div>
 
-      <div style={{ padding: '24px 20px' }}>
-        <div style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.15) 0%, rgba(239,68,68,0.05) 100%)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '16px', padding: '20px', marginBottom: '24px' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-            <div style={{ fontSize: '32px', lineHeight: 1 }}>🐻</div>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: '14px', fontWeight: 'bold', marginBottom: '4px' }}>Benvenuto in PalestraApp!</div>
-              <div style={{ fontSize: '12px', color: '#d4d4d8', lineHeight: 1.5 }}>Sei collegato come atleta del coach Alessandro. Le funzionalità sono in fase di attivazione.</div>
+      <div style={{ padding: '16px 20px 0' }}>
+        {/* HERO con anello settimanale */}
+        <div style={{ background: 'linear-gradient(135deg, #1a0a0a, #0d0d0f)', border: '1px solid #27272a', borderRadius: '16px', padding: '18px', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '16px' }}>
+          <div style={{ position: 'relative', width: '82px', height: '82px', flexShrink: 0 }}>
+            <svg width="82" height="82" viewBox="0 0 82 82" style={{ transform: 'rotate(-90deg)' }}>
+              <circle cx="41" cy="41" r="33" fill="none" stroke="#27272a" strokeWidth="7" />
+              <circle cx="41" cy="41" r="33" fill="none" stroke="#22c55e" strokeWidth="7" strokeLinecap="round" strokeDasharray={2 * Math.PI * 33} strokeDashoffset={(2 * Math.PI * 33) * (1 - ringPct / 100)} style={{ transition: 'stroke-dashoffset 0.6s ease' }} />
+            </svg>
+            <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ fontSize: '18px', fontWeight: 800, color: '#fff', lineHeight: 1 }}>{weekDone}<span style={{ fontSize: '11px', color: '#71717a' }}>/{weekTarget}</span></div>
+              <div style={{ fontSize: '7px', color: '#71717a', textTransform: 'uppercase', letterSpacing: '0.1em', marginTop: '2px' }}>questa sett.</div>
+            </div>
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: '10px', color: '#71717a', letterSpacing: '0.15em', textTransform: 'uppercase' }}>Bentornato</div>
+            <div style={{ fontSize: '19px', fontWeight: 800, color: '#fff', margin: '1px 0 8px' }}>{firstName} {surname}</div>
+            <div style={{ display: 'flex', gap: '14px' }}>
+              {lastWeight != null && <span style={{ fontSize: '12px', color: '#a1a1aa' }}><b style={{ color: '#ef4444', fontWeight: 800 }}>{lastWeight}</b> kg</span>}
+              {lastFat != null && <span style={{ fontSize: '12px', color: '#a1a1aa' }}><b style={{ color: '#fff', fontWeight: 800 }}>{lastFat}%</b> grasso</span>}
             </div>
           </div>
         </div>
 
-        <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', marginBottom: '12px', fontWeight: 'bold' }}>AREA PERSONALE</div>
+        <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#52525b', marginBottom: '10px', fontWeight: 'bold' }}>Area personale</div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          {sections.map((s, i) => (
-            <div key={i} onClick={() => { if (!s.coming && s.key) setOpenSection(s.key); }}
-              style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '14px', padding: '16px', display: 'flex', alignItems: 'center', gap: '14px', opacity: s.coming ? 0.7 : 1, cursor: s.coming ? 'default' : 'pointer', position: 'relative', transition: 'all 0.2s' }}>
-              <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: s.color + '20', border: '1px solid ' + s.color + '40', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px', flexShrink: 0 }}>{s.icon}</div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: '13px', fontWeight: 'bold', letterSpacing: '0.05em', marginBottom: '2px' }}>{s.title}</div>
-                <div style={{ fontSize: '11px', color: '#a1a1aa' }}>{s.description}</div>
-              </div>
-              {s.coming ? (
-                <div style={{ fontSize: '9px', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#71717a', background: '#27272a', padding: '4px 8px', borderRadius: '6px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>IN ARRIVO</div>
-              ) : (
-                <div style={{ fontSize: '20px', color: '#52525b' }}>›</div>
-              )}
-            </div>
-          ))}
-        </div>
-
-        <div style={{ marginTop: '32px' }}>
-          <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', marginBottom: '12px', fontWeight: 'bold' }}>ACCOUNT</div>
-          <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '14px', padding: '16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0' }}>
-              <span style={{ fontSize: '11px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Nome</span>
-              <span style={{ fontSize: '13px', fontWeight: 'bold' }}>{firstName} {surname}</span>
-            </div>
-            <div style={{ height: '1px', background: '#27272a', margin: '8px 0' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0' }}>
-              <span style={{ fontSize: '11px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Email</span>
-              <span style={{ fontSize: '13px', wordBreak: 'break-all', textAlign: 'right' }}>{email}</span>
-            </div>
-            <div style={{ height: '1px', background: '#27272a', margin: '8px 0' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0' }}>
-              <span style={{ fontSize: '11px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Ruolo</span>
-              <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#ef4444' }}>ATLETA</span>
-            </div>
+        {/* GRIGLIA stile A */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+          {/* Allenamenti - full width */}
+          <div onClick={() => setOpenSection('workouts')} style={{ gridColumn: '1 / 3', background: 'linear-gradient(135deg, rgba(239,68,68,0.18), rgba(239,68,68,0.04))', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '16px', padding: '16px', cursor: 'pointer' }}>
+            <div style={{ marginBottom: '16px' }}>{sections[0].svg}</div>
+            <div style={{ fontSize: '16px', fontWeight: 800, color: '#fff' }}>Allenamenti</div>
+            <div style={{ fontSize: '11px', color: '#d4d4d8', marginTop: '2px' }}>{activeWorkoutName ? activeWorkoutName : 'Le tue schede personalizzate'}</div>
+          </div>
+          {/* Dieta */}
+          <div onClick={() => setOpenSection('diet')} style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '16px', cursor: 'pointer' }}>
+            <div style={{ marginBottom: '14px' }}>{sections[1].svg}</div>
+            <div style={{ fontSize: '14px', fontWeight: 800, color: '#fff' }}>Dieta</div>
+            <div style={{ fontSize: '11px', color: '#71717a', marginTop: '2px' }}>Calorie e macro</div>
+          </div>
+          {/* Progressi */}
+          <div onClick={() => setOpenSection('progress')} style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '16px', cursor: 'pointer' }}>
+            <div style={{ marginBottom: '14px' }}>{sections[2].svg}</div>
+            <div style={{ fontSize: '14px', fontWeight: 800, color: '#fff' }}>Progressi</div>
+            <div style={{ fontSize: '11px', color: '#71717a', marginTop: '2px' }}>Misurazioni e foto</div>
           </div>
         </div>
 
-        <div style={{ textAlign: 'center', marginTop: '32px', fontSize: '10px', color: '#52525b', letterSpacing: '0.1em' }}>PALESTRAAPP · v1.0</div>
+        {/* Coming soon */}
+        <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
+          <div style={{ flex: 1, background: '#141416', border: '1px solid #1f1f1f', borderRadius: '12px', padding: '12px', display: 'flex', alignItems: 'center', gap: '8px', opacity: 0.5 }}>
+            {sections[3].svg}<span style={{ fontSize: '11px', color: '#52525b', fontWeight: 600 }}>Check-in</span>
+          </div>
+          <div style={{ flex: 1, background: '#141416', border: '1px solid #1f1f1f', borderRadius: '12px', padding: '12px', display: 'flex', alignItems: 'center', gap: '8px', opacity: 0.5 }}>
+            {sections[4].svg}<span style={{ fontSize: '11px', color: '#52525b', fontWeight: 600 }}>Messaggi</span>
+          </div>
+        </div>
+
+        {/* Account */}
+        <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#52525b', margin: '18px 0 10px', fontWeight: 'bold' }}>Account</div>
+        <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '14px', overflow: 'hidden' }}>
+          <div style={{ padding: '13px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #27272a' }}>
+            <span style={{ fontSize: '11px', color: '#71717a', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Nome</span>
+            <span style={{ fontSize: '13px', fontWeight: '600', color: '#fff' }}>{firstName} {surname}</span>
+          </div>
+          <div style={{ padding: '13px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #27272a' }}>
+            <span style={{ fontSize: '11px', color: '#71717a', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Email</span>
+            <span style={{ fontSize: '12px', color: '#71717a', wordBreak: 'break-all', textAlign: 'right' }}>{email}</span>
+          </div>
+          <div style={{ padding: '13px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '11px', color: '#71717a', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Ruolo</span>
+            <span style={{ fontSize: '12px', fontWeight: '700', color: '#ef4444', letterSpacing: '0.1em' }}>ATLETA</span>
+          </div>
+        </div>
+
+        <div style={{ textAlign: 'center', marginTop: '24px', fontSize: '10px', color: '#52525b', letterSpacing: '0.1em' }}>PALESTRAAPP · v1.0</div>
       </div>
     </div>
   );
