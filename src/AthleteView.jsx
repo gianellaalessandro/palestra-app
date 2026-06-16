@@ -584,6 +584,55 @@ export default function AthleteView() {
   const surname = profile?.surname || '';
   const email = session?.user?.email || '';
   const athleteId = session?.user?.id;
+  const [weekDone, setWeekDone] = useState(0);
+  const [weekTarget, setWeekTarget] = useState(3);
+  const [lastWeight, setLastWeight] = useState(null);
+  const [lastFat, setLastFat] = useState(null);
+  const [activeWorkoutName, setActiveWorkoutName] = useState(null);
+
+  useEffect(() => {
+    if (!athleteId) return;
+    const loadStats = async () => {
+      const now = new Date();
+      const day = (now.getDay() + 6) % 7;
+      const monday = new Date(now);
+      monday.setHours(0, 0, 0, 0);
+      monday.setDate(now.getDate() - day);
+      const mondayStr = monday.toISOString().slice(0, 10);
+
+      const { data: sess } = await supabase
+        .from('workout_sessions')
+        .select('date')
+        .eq('athlete_id', athleteId)
+        .gte('date', mondayStr);
+      setWeekDone((sess || []).length);
+
+      const { data: wk } = await supabase
+        .from('workouts')
+        .select('name, frequency')
+        .eq('athlete_id', athleteId)
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (wk && wk[0]) {
+        setWeekTarget(wk[0].frequency || 3);
+        setActiveWorkoutName(wk[0].name);
+      }
+
+      const { data: meas } = await supabase
+        .from('measurements')
+        .select('weight, fat_mass')
+        .eq('athlete_id', athleteId)
+        .order('date', { ascending: false })
+        .limit(1);
+      if (meas && meas[0]) {
+        setLastWeight(meas[0].weight);
+        setLastFat(meas[0].fat_mass);
+      }
+    };
+    loadStats();
+  }, [athleteId]);
+
+  const ringPct = weekTarget > 0 ? Math.min(100, Math.round((weekDone / weekTarget) * 100)) : 0;
 
 const sections = [
     { svg: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="10" width="4" height="4" rx="1"/><rect x="19" y="10" width="4" height="4" rx="1"/><rect x="5" y="8" width="3" height="8" rx="1"/><rect x="16" y="8" width="3" height="8" rx="1"/><line x1="8" y1="12" x2="16" y2="12"/></svg>, title: 'I MIEI ALLENAMENTI', description: 'Le tue schede personalizzate', color: '#ef4444', coming: false, key: 'workouts' },
