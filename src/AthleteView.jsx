@@ -536,7 +536,7 @@ function AthleteWorkouts({ athleteId, onClose }) {
                     <div style={{ fontSize: '12px', color: '#71717a' }}>
                       <span style={{ color: '#d4d4d8', fontWeight: 'bold' }}>{wSessions.length}</span> sessioni
                     </div>
-                   
+                   {lastSession && (
                       <div style={{ fontSize: '12px', color: '#71717a' }}>
                         Ultima: <span style={{ color: '#d4d4d8' }}>{fmtDate(lastSession.date)}</span>
                       </div>
