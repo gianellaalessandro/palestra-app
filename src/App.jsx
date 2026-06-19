@@ -1442,11 +1442,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
      </div>
    </div>
  )}
-          </div>
-        </div>
-      )}
-
-    {chartData.length > 1 && (
+      {chartData.length > 1 && (
     <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
       <div className="flex items-center justify-between mb-1">
         <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold flex items-center gap-1.5">
