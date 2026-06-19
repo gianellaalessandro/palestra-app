@@ -1312,14 +1312,16 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
   const loadFirst = loadChartData[0]?.maxWeight || 0;
   const loadLast = loadChartData[loadChartData.length - 1]?.maxWeight || 0;
   const loadDelta = loadLast - loadFirst;
-  const chartData = measurements
-    .map(m => ({
-      date: new Date(m.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
-      peso: m.body?.weight,
-      grasso: m.body?.bodyFat,
-      vita: m.circ?.waist,
-    }))
-    .filter(p => p.peso != null || p.grasso != null || p.vita != null);
+ const chartData = measurements
+  .map(m => ({
+    date: new Date(m.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
+    peso: m.body?.weight,
+    grasso: m.body?.bodyFat,
+    vita: m.circ?.waist,
+    fianchi: m.circ?.hips,
+    braccio: m.circ?.bicepR,
+  }))
+  .filter(p => p.peso != null || p.grasso != null || p.vita != null || p.fianchi != null || p.braccio != null);
   const prev = measurements.length > 1 ? measurements[measurements.length - 2] : null;
   const fatNow = latest?.body?.bodyFat;
   const circDefs = [
