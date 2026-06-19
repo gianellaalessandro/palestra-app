@@ -1382,7 +1382,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
            <span className="w-2.5 h-2.5 rounded-full bg-red-500"></span>
            <div>
              <div className="text-[10px] uppercase tracking-wider text-zinc-500">Massa grassa</div>
-             <div className="text-base font-bold text-zinc-100">{fatNow}%</div>
+             <div className="text-base font-bold text-zinc-100">{fatNow}%{latest.body?.weight != null ? ` · ${Math.round((Number(fatNow)/100) * Number(latest.body.weight) * 10) / 10} kg` : ''}</div>
            </div>
          </div>
          <div className="flex items-center gap-2">
