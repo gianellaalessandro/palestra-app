@@ -64,9 +64,28 @@ function WeightChart({ rows }) {
   }));
   const linePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
   const areaPath = `${linePath} L ${points[points.length - 1].x} ${h} L ${points[0].x} ${h} Z`;
+
+  // Seconda linea: massa grassa (%), solo se ci sono almeno 2 valori validi
+  const fatData = data.filter(r => r.fat_mass !== null && r.fat_mass !== undefined && r.fat_mass !== '');
+  const hasFatLine = fatData.length >= 2;
+  let fatLinePath = null, fatPoints = [];
+  if (hasFatLine) {
+    const fats = data.map(r => (r.fat_mass !== null && r.fat_mass !== undefined && r.fat_mass !== '') ? Number(r.fat_mass) : null);
+    const validFats = fats.filter(v => v !== null);
+    const fMin = Math.min(...validFats), fMax = Math.max(...validFats), fRange = fMax - fMin || 1;
+    fatPoints = data.map((r, i) => {
+      if (fats[i] === null) return null;
+      return {
+        x: pad + (i / (data.length - 1)) * (w - 2 * pad),
+        y: pad + (1 - (fats[i] - fMin) / fRange) * (h - 2 * pad),
+      };
+    }).filter(p => p !== null);
+    fatLinePath = fatPoints.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+  }
+
   return (
     <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '14px', padding: '16px', marginBottom: '16px' }}>
-      <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', marginBottom: '12px', fontWeight: 'bold' }}>ANDAMENTO PESO</div>
+      <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', marginBottom: '12px', fontWeight: 'bold' }}>ANDAMENTO PESO {hasFatLine ? '/ GRASSO' : ''}</div>
       <svg width="100%" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{ display: 'block' }}>
         <defs>
           <linearGradient id="weightGrad" x1="0" y1="0" x2="0" y2="1">
@@ -77,14 +96,28 @@ function WeightChart({ rows }) {
         <path d={areaPath} fill="url(#weightGrad)" />
         <path d={linePath} fill="none" stroke="#ef4444" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
         {points.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r="3.5" fill="#ef4444" />)}
+        {hasFatLine && <path d={fatLinePath} fill="none" stroke="#f4f4f5" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" strokeDasharray="4 3" />}
+        {hasFatLine && fatPoints.map((p, i) => <circle key={`f${i}`} cx={p.x} cy={p.y} r="3" fill="#f4f4f5" />)}
       </svg>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px', fontSize: '11px', color: '#71717a' }}>
         <span>{weights[0]} kg</span><span>{weights[weights.length - 1]} kg</span>
       </div>
+      {hasFatLine && (
+        <div style={{ display: 'flex', gap: '16px', marginTop: '10px' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#a1a1aa' }}>
+            <span style={{ width: '14px', height: '2px', background: '#ef4444', display: 'inline-block', borderRadius: '2px' }} /> Peso (kg)
+          </span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#a1a1aa' }}>
+            <span style={{ width: '14px', height: '2px', background: '#f4f4f5', display: 'inline-block', borderRadius: '2px' }} /> Massa grassa (%)
+          </span>
+        </div>
+      )}
+      <div style={{ fontSize: '11px', color: '#52525b', fontStyle: 'italic', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #27272a', lineHeight: 1.5 }}>
+        Se la linea del peso resta stabile mentre quella del grasso scende, l'atleta sta facendo recomposition: perde grasso e guadagna muscolo.
+      </div>
     </div>
   );
 }
-
 // ---------- CIRCONFERENZE ----------
 function CircProgress({ items }) {
   if (!items || items.length === 0) return null;
