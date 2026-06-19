@@ -1364,50 +1364,84 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
       )}
 
      {fatNow != null && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5">
-          <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold mb-3">Composizione corporea</div>
-          <div className="flex flex-col items-center">
-            <div className="relative" style={{ width: 160, height: 160 }}>
-              <svg width="160" height="160" style={{ transform: 'rotate(-90deg)' }}>
-                <circle cx="80" cy="80" r="66" fill="none" stroke="#27272a" strokeWidth="22" />
-                <circle cx="80" cy="80" r="66" fill="none" stroke="#ef4444" strokeWidth="22" strokeDasharray={`${(Number(fatNow)/100)*414.7} ${414.7-(Number(fatNow)/100)*414.7}`} strokeLinecap="round" />
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <div className="text-4xl font-bold text-red-500">{fatNow}%</div>
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500">grasso</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+   <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5">
+     <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold mb-3">Composizione corporea</div>
+     <div className="flex items-center justify-center gap-6">
+       <div className="relative" style={{ width: 160, height: 160 }}>
+         <svg width="160" height="160" style={{ transform: 'rotate(-90deg)' }}>
+           <circle cx="80" cy="80" r="66" fill="none" stroke="#27272a" strokeWidth="22" />
+           <circle cx="80" cy="80" r="66" fill="none" stroke="#ef4444" strokeWidth="22" strokeDasharray={`${(Number(fatNow)/100)*414.7} ${414.7-(Number(fatNow)/100)*414.7}`} strokeLinecap="round" />
+         </svg>
+         <div className="absolute inset-0 flex flex-col items-center justify-center">
+           <div className="text-4xl font-bold text-red-500">{fatNow}%</div>
+           <div className="text-[10px] uppercase tracking-wider text-zinc-500">grasso</div>
+         </div>
+       </div>
+       <div className="flex flex-col gap-3">
+         <div className="flex items-center gap-2">
+           <span className="w-2.5 h-2.5 rounded-full bg-red-500"></span>
+           <div>
+             <div className="text-[10px] uppercase tracking-wider text-zinc-500">Massa grassa</div>
+             <div className="text-base font-bold text-zinc-100">{fatNow}%</div>
+           </div>
+         </div>
+         <div className="flex items-center gap-2">
+           <span className="w-2.5 h-2.5 rounded-full bg-zinc-600"></span>
+           <div>
+             <div className="text-[10px] uppercase tracking-wider text-zinc-500">Massa magra</div>
+             <div className="text-base font-bold text-zinc-100">{Math.round((100 - Number(fatNow)) * 10) / 10}%{latest.body?.leanMass != null ? ` · ${latest.body.leanMass} kg` : ''}</div>
+           </div>
+         </div>
+         {latest.body?.weight != null && (
+           <div className="flex items-center gap-2">
+             <span className="w-2.5 h-2.5 rounded-full bg-zinc-800 border border-zinc-600"></span>
+             <div>
+               <div className="text-[10px] uppercase tracking-wider text-zinc-500">Peso totale</div>
+               <div className="text-base font-bold text-zinc-100">{latest.body.weight} kg</div>
+             </div>
+           </div>
+         )}
+       </div>
+     </div>
+     <div className="text-[11px] text-zinc-500 italic mt-4 pt-3 border-t border-zinc-800 leading-relaxed">
+       Il cerchio rosso indica la percentuale di massa grassa; il resto del corpo (massa magra) è muscoli, ossa e acqua. Le due percentuali insieme fanno sempre 100%.
+     </div>
+   </div>
+ )}
 
-      {circRows.length > 0 && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-          <div className="flex justify-between items-baseline mb-3">
-            <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold">Circonferenze</div>
-            <div className="text-[10px] text-zinc-500">vs misura precedente</div>
-          </div>
-          <div className="flex flex-col">
-            {circRows.map((c, i) => {
-              const hasPrev = c.diff !== null;
-              const isGood = hasPrev && c.diff !== 0 && ((c.good === 'down' && c.diff < 0) || (c.good === 'up' && c.diff > 0));
-              const isSame = hasPrev && c.diff === 0;
-              let txt = `+${c.diff} cm`;
-              if (c.diff < 0) txt = `${c.diff} cm`;
-              if (!hasPrev) txt = '—';
-              let cls = 'text-red-500 bg-red-500/10';
-              if (isGood) cls = 'text-green-500 bg-green-500/10';
-              else if (isSame || !hasPrev) cls = 'text-zinc-500 bg-black/40';
-              return (
-                <div key={i} className={`flex justify-between items-center py-2.5 ${i < circRows.length-1 ? 'border-b border-zinc-800' : ''}`}>
-                  <span className="text-sm text-zinc-300">{c.label}</span>
-                  <div className="flex items-center gap-3">
-                    <span className="text-base font-bold">{c.value} cm</span>
-                    <span className={`text-xs font-bold px-2 py-0.5 rounded ${cls}`} style={{ minWidth: 54, textAlign: 'center' }}>{txt}</span>
-                  </div>
-                </div>
-              );
-            })}
+ {circRows.length > 0 && (
+   <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+     <div className="flex justify-between items-baseline mb-3">
+       <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold">Circonferenze</div>
+       <div className="text-[10px] text-zinc-500">vs misura precedente</div>
+     </div>
+     <div className="flex flex-col">
+       {circRows.map((c, i) => {
+         const hasPrev = c.diff !== null;
+         const isGood = hasPrev && c.diff !== 0 && ((c.good === 'down' && c.diff < 0) || (c.good === 'up' && c.diff > 0));
+         const isSame = hasPrev && c.diff === 0;
+         let txt = `+${c.diff} cm`;
+         if (c.diff < 0) txt = `${c.diff} cm`;
+         if (!hasPrev) txt = '—';
+         let cls = 'text-red-500 bg-red-500/10';
+         if (isGood) cls = 'text-green-500 bg-green-500/10';
+         else if (isSame || !hasPrev) cls = 'text-zinc-500 bg-black/40';
+         return (
+           <div key={i} className={`flex justify-between items-center py-2.5 ${i < circRows.length-1 ? 'border-b border-zinc-800' : ''}`}>
+             <span className="text-sm text-zinc-300">{c.label}</span>
+             <div className="flex items-center gap-3">
+               <span className="text-base font-bold">{c.value} cm</span>
+               <span className={`text-xs font-bold px-2 py-0.5 rounded ${cls}`} style={{ minWidth: 54, textAlign: 'center' }}>{txt}</span>
+             </div>
+           </div>
+         );
+       })}
+     </div>
+     <div className="text-[11px] text-zinc-500 italic mt-3 pt-3 border-t border-zinc-800 leading-relaxed">
+       Il numero colorato a destra mostra la variazione rispetto alla misura precedente: verde quando la modifica va nella direzione giusta per quella zona del corpo, rosso quando va nella direzione opposta.
+     </div>
+   </div>
+ )}
           </div>
         </div>
       )}
