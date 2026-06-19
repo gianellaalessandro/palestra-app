@@ -1413,28 +1413,39 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
       )}
 
     {chartData.length > 1 && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-          <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold mb-3 flex items-center gap-1.5">
-            <TrendingUp className="w-3 h-3" /> Andamento
-          </div>
-          <ResponsiveContainer width="100%" height={180}>
-            <LineChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-              <XAxis dataKey="date" stroke="#71717a" fontSize={10} />
-              <YAxis stroke="#71717a" fontSize={10} />
-              <Tooltip contentStyle={{ background: '#18181b', border: '1px solid #3f3f46', borderRadius: 8, fontSize: 12 }} />
-              <Line type="monotone" dataKey="peso" stroke="#d9f99d" strokeWidth={2} dot={{ r: 3 }} />
-              <Line type="monotone" dataKey="grasso" stroke="#fbbf24" strokeWidth={2} dot={{ r: 3 }} />
-              <Line type="monotone" dataKey="vita" stroke="#60a5fa" strokeWidth={2} dot={{ r: 3 }} />
-            </LineChart>
-          </ResponsiveContainer>
-          <div className="flex gap-3 text-[10px] mt-2 justify-center text-zinc-400">
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-400"></span>Peso</span>
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400"></span>% Grasso</span>
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-400"></span>Vita</span>
-          </div>
+    <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+      <div className="flex items-center justify-between mb-1">
+        <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold flex items-center gap-1.5">
+          <TrendingUp className="w-3 h-3" /> Andamento
         </div>
-      )}
+        <div className="text-[10px] text-zinc-500">{chartData[0]?.date} → {chartData[chartData.length - 1]?.date}</div>
+      </div>
+      <div className="text-[11px] text-zinc-500 mb-3">Tutte le misure registrate, una linea per ogni metrica</div>
+      <ResponsiveContainer width="100%" height={200}>
+        <LineChart data={chartData} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
+          <XAxis dataKey="date" stroke="#71717a" fontSize={10} />
+          <YAxis stroke="#71717a" fontSize={10} />
+          <Tooltip contentStyle={{ background: '#18181b', border: '1px solid #3f3f46', borderRadius: 8, fontSize: 12 }} />
+          <Line type="monotone" dataKey="peso" name="Peso (kg)" stroke="#f87171" strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
+          <Line type="monotone" dataKey="grasso" name="% Grasso" stroke="#fbbf24" strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
+          <Line type="monotone" dataKey="vita" name="Vita (cm)" stroke="#60a5fa" strokeWidth={2} dot={{ r: 3 }} connectNulls />
+          <Line type="monotone" dataKey="fianchi" name="Fianchi (cm)" stroke="#34d399" strokeWidth={2} dot={{ r: 3 }} connectNulls />
+          <Line type="monotone" dataKey="braccio" name="Braccio dx (cm)" stroke="#c084fc" strokeWidth={2} dot={{ r: 3 }} connectNulls />
+        </LineChart>
+      </ResponsiveContainer>
+      <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-[10px] mt-3 justify-center text-zinc-400">
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-400"></span>Peso</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400"></span>% Grasso</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-400"></span>Vita</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-400"></span>Fianchi</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-purple-400"></span>Braccio dx</span>
+      </div>
+      <div className="text-[11px] text-zinc-500 italic mt-3 pt-3 border-t border-zinc-800 leading-relaxed">
+        Le linee mostrano l'evoluzione di ogni misura nel tempo. Se peso e vita scendono mentre il braccio sale, è recomposition: si perde grasso e si guadagna muscolo.
+      </div>
+    </div>
+  )}
 
     {exerciseNames.length > 0 && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
