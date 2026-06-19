@@ -1117,7 +1117,7 @@ function ClientForm({ client, onSave, onCancel }) {
         <div className="mt-3">
           <Field label="Codice cliente / ID" value={form.clientCode} onChange={v => set('clientCode', v)} placeholder="es. MR-001" />
         </div>
-        <div className="mt-3">
+        <div className="mt-3"> 
           <Field label="Telefono" value={form.phone} onChange={v => set('phone', v)} placeholder="+39 ..." />
         </div>
         <div className="mt-4 bg-zinc-800/40 rounded-lg p-3 flex items-center gap-3">
