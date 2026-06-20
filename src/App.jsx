@@ -1477,15 +1477,21 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
     </div>
   )}
 
-    {exerciseNames.length > 0 && (
+   {exerciseNames.length > 0 && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-          <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold mb-3 flex items-center gap-1.5">
-            <TrendingUp className="w-3 h-3" /> Andamento Carichi
+          <div className="flex items-center justify-between mb-1">
+            <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold flex items-center gap-1.5">
+              <TrendingUp className="w-3 h-3" /> Andamento Carichi
+            </div>
+            {loadChartData.length > 0 && (
+              <div className="text-[10px] text-zinc-500">{loadChartData[0]?.date} → {loadChartData[loadChartData.length - 1]?.date}</div>
+            )}
           </div>
+          <div className="text-[11px] text-zinc-500 mb-3">Tocca un esercizio per vedere come è cresciuto il carico nel tempo</div>
           <div className="flex gap-2 flex-wrap mb-4">
             {exerciseNames.map(name => (
               <button key={name} onClick={() => setSelectedEx(name)}
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold border ${selectedEx === name ? 'bg-red-500 border-red-500 text-white' : 'bg-zinc-800 border-zinc-700 text-zinc-400'}`}>
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold border ${selectedEx === name ? 'bg-red-500 border-red-500 text-white shadow-[0_2px_10px_rgba(239,68,68,0.35)]' : 'bg-zinc-800 border-zinc-700 text-zinc-400'}`}>
                 {name}
               </button>
             ))}
@@ -1493,16 +1499,24 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
           {loadChartData.length > 0 ? (
             <>
               <div className="flex gap-2 mb-4">
-                <div className="flex-1 bg-zinc-800 rounded-lg px-3 py-2">
+                <div className="flex-1 bg-zinc-800 rounded-xl px-3 py-2.5 border border-zinc-700">
                   <div className="text-xl font-extrabold">{loadLast}<span className="text-xs text-zinc-400"> kg</span></div>
                   <div className="text-[10px] uppercase tracking-wider text-zinc-400 mt-0.5">Peso max attuale</div>
                 </div>
-                <div className="flex-1 bg-zinc-800 rounded-lg px-3 py-2">
-                  <div className={`text-xl font-extrabold ${loadDelta > 0 ? 'text-green-500' : loadDelta < 0 ? 'text-red-500' : ''}`}>
+                <div className="flex-1 bg-zinc-800 rounded-xl px-3 py-2.5 border border-zinc-700">
+                  <div className={`text-xl font-extrabold flex items-center gap-1.5 ${loadDelta > 0 ? 'text-green-500' : loadDelta < 0 ? 'text-red-500' : 'text-zinc-300'}`}>
                     {loadDelta > 0 ? '+' : ''}{loadDelta}<span className="text-xs"> kg</span>
+                    {loadPct !== null && loadPct !== 0 && (
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${loadPct > 0 ? 'text-green-500 bg-green-500/10' : 'text-red-500 bg-red-500/10'}`}>
+                        {loadPct > 0 ? '↑' : '↓'} {Math.abs(loadPct)}%
+                      </span>
+                    )}
                   </div>
                   <div className="text-[10px] uppercase tracking-wider text-zinc-400 mt-0.5">Dall'inizio</div>
                 </div>
+              </div>
+              <div className="text-xs text-zinc-200 font-semibold mb-2 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-red-500" style={{ boxShadow: '0 0 0 3px rgba(239,68,68,0.15)' }}></span> Quanto peso usa, sessione per sessione
               </div>
               <ResponsiveContainer width="100%" height={170}>
                 <LineChart data={loadChartData}>
@@ -1513,7 +1527,14 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
                   <Line type="monotone" dataKey="maxWeight" name="Peso max (kg)" stroke="#ef4444" strokeWidth={2.5} dot={{ r: 3 }} />
                 </LineChart>
               </ResponsiveContainer>
-              <div className="text-xs uppercase tracking-wider text-zinc-300 font-semibold mb-2 mt-5">Volume per sessione</div>
+              <div className="text-[12px] text-zinc-400 mt-3 p-2.5 bg-black/30 border border-zinc-800 rounded-lg leading-relaxed">
+                <span className="text-zinc-200 font-semibold">Cosa guardare: </span>
+                se la linea sale, l'atleta sta usando pesi sempre più alti su "{selectedEx}" — sta diventando più forte.
+              </div>
+
+              <div className="text-xs text-zinc-200 font-semibold mb-2 mt-5 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-red-500" style={{ boxShadow: '0 0 0 3px rgba(239,68,68,0.15)' }}></span> Quanto lavoro totale fa ogni sessione
+              </div>
               <ResponsiveContainer width="100%" height={150}>
                 <BarChart data={loadChartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
@@ -1523,12 +1544,15 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
                  <RechartsBar dataKey="volume" name="Volume (kg×rip)" fill="#ef4444" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
+              <div className="text-[12px] text-zinc-400 mt-3 p-2.5 bg-black/30 border border-zinc-800 rounded-lg leading-relaxed">
+                <span className="text-zinc-200 font-semibold">Cosa guardare: </span>
+                ogni barra è peso × ripetizioni totali di quella sessione. Barre più alte = sessione più impegnativa, anche se il peso massimo non è cambiato.
+              </div>
             </>
           ) : (
             <div className="text-sm text-zinc-500 text-center py-6">Nessun dato di carico per questo esercizio</div>
           )}
         </div>
-      )}
       <div className="grid grid-cols-2 gap-2">
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
           <div className="text-3xl font-bold">{measurements.length}</div>
