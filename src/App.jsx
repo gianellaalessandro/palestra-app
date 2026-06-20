@@ -1311,6 +1311,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
   }).filter(p => p.maxWeight > 0 || p.volume > 0) : [];
   const loadFirst = loadChartData[0]?.maxWeight || 0;
   const loadLast = loadChartData[loadChartData.length - 1]?.maxWeight || 0;
+  const loadDelta = loadLast - loadFirst;
   const loadPct = loadFirst > 0 ? Math.round((loadDelta / loadFirst) * 100) : null;
  const chartData = measurements
   .map(m => ({
