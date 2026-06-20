@@ -1497,7 +1497,13 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
               </button>
             ))}
           </div>
-          {loadChartData.length > 0 ? (
+          {loadChartData.length === 1 ? (
+            <div className="bg-zinc-800/60 border border-zinc-700 rounded-xl p-5 text-center">
+              <div className="text-2xl font-extrabold">{loadChartData[0].maxWeight}<span className="text-sm text-zinc-400"> kg</span></div>
+              <div className="text-[10px] uppercase tracking-wider text-zinc-400 mt-0.5 mb-3">Unica sessione registrata · {loadChartData[0].date}</div>
+              <div className="text-[12px] text-zinc-400 leading-relaxed">Serve almeno una <span className="text-zinc-200 font-semibold">seconda sessione</span> con questo esercizio per vedere il grafico dell'andamento.</div>
+            </div>
+          ) : loadChartData.length > 1 ? (
             <>
               <div className="flex gap-2 mb-4">
                 <div className="flex-1 bg-zinc-800 rounded-xl px-3 py-2.5 border border-zinc-700">
