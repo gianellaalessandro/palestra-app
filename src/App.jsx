@@ -1553,6 +1553,7 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
             <div className="text-sm text-zinc-500 text-center py-6">Nessun dato di carico per questo esercizio</div>
           )}
         </div>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
           <div className="text-3xl font-bold">{measurements.length}</div>
