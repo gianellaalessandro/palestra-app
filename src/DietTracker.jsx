@@ -480,17 +480,20 @@ const filtered = useMemo(() => {
               </button>
             </div>
             <div style={{ fontSize: '10px', color: '#52525b', marginBottom: '10px' }}>📷 Premi per scansionare il barcode di un prodotto</div>
-            {filtered.length > 0 && !selected && (
+            {combinedResults.length > 0 && !selected && (
               <div style={{ marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {filtered.map((food, i) => (
+                {combinedResults.map((food, i) => (
                   <button key={i} onClick={() => { setSelected(food); setGrams(''); }} style={{ textAlign: 'left', background: '#18181b', border: '1px solid #27272a', borderRadius: '10px', padding: '12px', color: 'white', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '14px' }}>{food.n}</span>
+                    <span style={{ fontSize: '14px' }}>{food.online ? '🌐 ' : ''}{food.n}</span>
                     <span style={{ fontSize: '11px', color: '#71717a' }}>{food.kcal} kcal/100g</span>
                   </button>
                 ))}
               </div>
             )}
-            {query.trim() && filtered.length === 0 && !selected && (
+            {searchingOnline && (
+              <div style={{ fontSize: '11px', color: '#52525b', padding: '6px 4px' }}>🔍 Cerco anche online...</div>
+            )}
+            {query.trim() && combinedResults.length === 0 && !selected && !searchingOnline && (
               <div style={{ fontSize: '12px', color: '#71717a', padding: '8px' }}>Nessun cibo trovato. Usa "Cibo non in lista" qui sotto 👇</div>
             )}
             {selected && (
