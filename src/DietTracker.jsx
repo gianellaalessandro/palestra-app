@@ -316,6 +316,8 @@ export default function DietTracker({ userId, onClose }) {
   const [showCustom, setShowCustom] = useState(false);
   const [custom, setCustom] = useState({ name: '', kcal: '', p: '', c: '', f: '' });
   const [showScanner, setShowScanner] = useState(false);
+  const [onlineResults, setOnlineResults] = useState([]);
+  const [searchingOnline, setSearchingOnline] = useState(false);
 
   const date = todayStr();
 
@@ -346,11 +348,54 @@ export default function DietTracker({ userId, onClose }) {
     kcal: a.kcal + Number(e.kcal), p: a.p + Number(e.protein), c: a.c + Number(e.carbs), f: a.f + Number(e.fat),
   }), { kcal: 0, p: 0, c: 0, f: 0 }), [entries]);
 
-  const filtered = useMemo(() => {
+const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
     return FOODS.filter(food => food.n.toLowerCase().includes(q)).slice(0, 8);
   }, [query]);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 3) { setOnlineResults([]); setSearchingOnline(false); return; }
+    let cancelled = false;
+    setSearchingOnline(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=8&lc=it&fields=product_name,product_name_it,nutriments`);
+        const data = await res.json();
+        if (cancelled) return;
+        const products = (data.products || [])
+          .map(pr => {
+            const n = pr.nutriments || {};
+            const name = (pr.product_name_it || pr.product_name || '').trim();
+            const kcal = Math.round(n['energy-kcal_100g'] || n['energy-kcal'] || (n['energy_100g'] ? n['energy_100g'] / 4.184 : 0));
+            if (!name || !kcal) return null;
+            return {
+              n: name,
+              kcal,
+              p: Math.round((n.proteins_100g || 0) * 10) / 10,
+              c: Math.round((n.carbohydrates_100g || 0) * 10) / 10,
+              f: Math.round((n.fat_100g || 0) * 10) / 10,
+              online: true,
+            };
+          })
+          .filter(Boolean)
+          .slice(0, 8 - filtered.length);
+        setOnlineResults(products);
+      } catch {
+        if (!cancelled) setOnlineResults([]);
+      } finally {
+        if (!cancelled) setSearchingOnline(false);
+      }
+    }, 450);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, filtered.length]);
+
+  const combinedResults = useMemo(() => {
+    const seen = new Set(filtered.map(f => f.n.toLowerCase()));
+    const onlineDedup = onlineResults.filter(f => !seen.has(f.n.toLowerCase()));
+    return [...filtered, ...onlineDedup].slice(0, 8);
+  }, [filtered, onlineResults]);
 
   const preview = useMemo(() => {
     if (!selected || !grams) return null;
