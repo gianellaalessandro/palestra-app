@@ -402,6 +402,9 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
       <div style={{ padding: '16px' }}>
         <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', marginBottom: '4px' }}>in allenamento</div>
         <h1 style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '32px', lineHeight: 1, margin: '0 0 16px' }}>{workout.name}</h1>
+        <div style={{ fontSize: '11px', color: '#71717a', lineHeight: 1.5, padding: '8px 0', borderTop: '1px solid #27272a', borderBottom: '1px solid #27272a', marginBottom: '16px', textAlign: 'center' }}>
+          È un consiglio, non una regola: dipende da come ti senti oggi. Riposo e alimentazione contano quanto l'allenamento.
+        </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {logs.map((ex, exIdx) => {
