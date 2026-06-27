@@ -252,10 +252,44 @@ function ProgressView({ athleteId, onClose }) {
     </div>
   );
 }
+// ---------- CALCOLO SUGGERIMENTO CARICO ----------
+function calcolaSuggerimentoCarico({ prevExLog, categoria, storicoCompletamento, fase }) {
+  if (!prevExLog || !prevExLog.sets || prevExLog.sets.length === 0) return null;
+  const pesoAttuale = Number(prevExLog.sets[0].weight) || 0;
+  if (!pesoAttuale) return null;
 
+  const tutteCompletate = prevExLog.sets.every(s => s.done);
+  const stepPercent = categoria === 'isolamento' ? 0.02 : 0.03;
+  const FASE_MOLT = { bulk: 1, mantenimento: 0.5, cut: 0 };
+  const SOGLIA_PLATEAU = { bulk: 2, mantenimento: 2, cut: 3 };
+  const soglia = SOGLIA_PLATEAU[fase] || 2;
+  const ultime = storicoCompletamento.slice(-soglia);
+  const inPlateau = ultime.length === soglia && ultime.every(c => c === false);
+  const arrotonda = (p) => { const step = p < 20 ? 0.5 : 1.25; return Math.round(p / step) * step; };
+
+  if (inPlateau) {
+    return { tipo: 'deload', peso: arrotonda(pesoAttuale * 0.9), messaggio: `${soglia} sedute di fila senza completare le serie. Scarico del 10%.` };
+  }
+  if (!tutteCompletate) {
+    return { tipo: 'ripeti', peso: pesoAttuale, messaggio: 'Non hai completato tutte le serie. Riprova con lo stesso carico.' };
+  }
+  if (fase === 'cut') {
+    return { tipo: 'mantieni', peso: pesoAttuale, messaggio: "Sei in cut: l'obiettivo è mantenere il carico. Se ce la fai, punta a 1 rep in più." };
+  }
+  const moltiplicatoreFase = FASE_MOLT[fase] ?? 1;
+  const incremento = pesoAttuale * stepPercent * moltiplicatoreFase;
+  const peso = arrotonda(pesoAttuale + incremento);
+  return {
+    tipo: 'sali',
+    peso,
+    messaggio: fase === 'mantenimento' ? 'Sei in mantenimento: progressione più lenta.' : 'Tutte le serie completate. Pronto per il prossimo carico.',
+  };
+}
 // ---------- WORKOUT SESSION (timer + serie) ----------
 function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
   const lastSession = previousSessions[previousSessions.length - 1];
+  const { profile } = useContext(UserContext);
+  const fase = profile?.fase || 'bulk';
   const [logs, setLogs] = useState(() =>
     (workout.exercises || []).map((ex, i) => {
       const setsCount = Math.max(1, parseInt(ex.sets) || 3);
