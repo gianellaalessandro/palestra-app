@@ -1027,7 +1027,7 @@ function HomeView({ clients, measurements, workouts, messages, checkIns, search,
 
 // ---------- CLIENT FORM ----------
 function ClientForm({ client, onSave, onCancel }) {
-  const [form, setForm] = useState(client || { name: '', surname: '', clientCode: '', dob: '', gender: '', phone: '', notes: '' });
+ const [form, setForm] = useState(client || { name: '', surname: '', clientCode: '', dob: '', gender: '', phone: '', notes: '', fase: 'bulk' });
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
   const initials = `${(form.name?.[0] || '?')}${(form.surname?.[0] || '')}`.toUpperCase();
 
