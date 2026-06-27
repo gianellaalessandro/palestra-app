@@ -372,8 +372,11 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
   const totalSets = logs.reduce((a, e) => a + e.sets.length, 0);
   const doneSets = logs.reduce((a, e) => a + e.sets.filter(s => s.done).length, 0);
 
+ const [isSaving, setIsSaving] = useState(false);
   const finish = () => {
+    if (isSaving) return;
     if (doneSets === 0 && !window.confirm('Nessuna serie completata. Salvare comunque?')) return;
+    setIsSaving(true);
     onSave({ id: uid(), date: new Date(startedAt).toISOString(), durationSec: elapsedSec, exerciseLogs: logs });
   };
 
@@ -505,9 +508,9 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
         <div style={{ display: 'flex', gap: '8px', maxWidth: '600px', margin: '0 auto' }}>
           <button onClick={onCancel} style={{ flex: 1, padding: '14px', borderRadius: '12px', border: '1px solid #27272a', background: 'none', color: 'white', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>Annulla</button>
           <button onClick={finish} style={{ flex: 2, padding: '14px', borderRadius: '12px', border: 'none', background: '#ef4444', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 4px 16px rgba(239,68,68,0.3)' }}>
-            <Save size={16} /> Termina e salva
+            <button onClick={finish} disabled={isSaving} style={{ flex: 2, padding: '14px', borderRadius: '12px', border: 'none', background: isSaving ? '#7f1d1d' : '#ef4444', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: isSaving ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 4px 16px rgba(239,68,68,0.3)', opacity: isSaving ? 0.7 : 1 }}>
+            <Save size={16} /> {isSaving ? 'Salvataggio...' : 'Termina e salva'}
           </button>
-        </div>
       </div>
     </div>
   );
