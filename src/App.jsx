@@ -3,7 +3,7 @@ import {
   Users, Plus, ArrowLeft, Trash2, Edit3, Save, X, Activity,
   Ruler, Dumbbell, Calendar, TrendingUp, Play, Video, ChevronRight, 
   User, Search, BarChart3, Clock, Repeat, Layers, FileText,
-  Utensils, Pill, Target, Coffee, Sun, Moon, Cookie, Settings, ChevronLeft,  
+  Utensils, Pill, Target, Coffee, Sun, Moon, Cookie, Settings, ChevronLeft,   
   MessageCircle, Check, Heart, Send, Bell, Smile, Frown, Meh
 } from 'lucide-react';
  import { LineChart, Line, BarChart, Bar as RechartsBar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
