@@ -507,7 +507,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 65, background: 'rgba(9,9,11,0.95)', backdropFilter: 'blur(16px)', borderTop: '1px solid #27272a', padding: '12px 16px' }}>
         <div style={{ display: 'flex', gap: '8px', maxWidth: '600px', margin: '0 auto' }}>
           <button onClick={onCancel} style={{ flex: 1, padding: '14px', borderRadius: '12px', border: '1px solid #27272a', background: 'none', color: 'white', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>Annulla</button>
-            <button onClick={finish} disabled={isSaving} style={{ flex: 2, padding: '14px', borderRadius: '12px', border: 'none', background: isSaving ? '#7f1d1d' : '#ef4444', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: isSaving ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 4px 16px rgba(239,68,68,0.3)', opacity: isSaving ? 0.7 : 1 }}>
+            <button onClick={finish} disabled={isSaving} style={{ flex: 2, padding: '14px', borderRadius: '12px', border: 'none', background: isSaving ? '#7f1d1d' : '#ef4444', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: isSaving ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 4px 16px rgba(239,68,68,0.3)', opacity: isSaving ? 0.7 : 1 }}> 
             <Save size={16} /> {isSaving ? 'Salvataggio...' : 'Termina e salva'}
           </button>
       </div>
