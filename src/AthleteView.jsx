@@ -416,6 +416,34 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                 <div style={{ fontSize: '12px', color: '#71717a', marginBottom: '10px' }}>
                   Obiettivo: {ex.targetReps || '–'} rip. · Recupero {ex.targetRest || '–'}
                 </div>
+                <div style={{ fontSize: '12px', color: '#71717a', marginBottom: '10px' }}>
+                  Obiettivo: {ex.targetReps || '–'} rip. · Recupero {ex.targetRest || '–'}
+                </div>
+                {(() => {
+                  const prevExLog = lastSession?.exerciseLogs?.[exIdx];
+                  if (!prevExLog) return null;
+                  const categoria = workout.exercises[exIdx]?.categoria || 'multiarticolare';
+                  const storico = previousSessions.slice(-3).map(s => {
+                    const e = s.exerciseLogs?.[exIdx];
+                    return e?.sets?.length > 0 ? e.sets.every(x => x.done) : null;
+                  }).filter(v => v !== null);
+                  const sugg = calcolaSuggerimentoCarico({ prevExLog, categoria, storicoCompletamento: storico, fase });
+                  if (!sugg) return null;
+                  const colori = {
+                    sali: { bg: 'rgba(34,197,94,0.12)', border: 'rgba(34,197,94,0.3)', text: '#4ade80' },
+                    ripeti: { bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.3)', text: '#fbbf24' },
+                    mantieni: { bg: 'rgba(59,130,246,0.12)', border: 'rgba(59,130,246,0.3)', text: '#60a5fa' },
+                    deload: { bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.3)', text: '#f87171' },
+                  };
+                  const c = colori[sugg.tipo];
+                  const titolo = sugg.tipo === 'sali' ? `Oggi prova con ${sugg.peso}kg` : sugg.tipo === 'ripeti' ? `Oggi resta su ${sugg.peso}kg` : sugg.tipo === 'mantieni' ? `Oggi mantieni ${sugg.peso}kg` : `Oggi scarica a ${sugg.peso}kg`;
+                  return (
+                    <div style={{ background: c.bg, border: `1px solid ${c.border}`, borderRadius: '8px', padding: '10px 12px', marginBottom: '10px' }}>
+                      <div style={{ fontWeight: 'bold', fontSize: '13px', color: c.text }}>{titolo}</div>
+                      <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '3px', lineHeight: 1.4 }}>{sugg.messaggio}</div>
+                    </div>
+                  );
+                })()}
                 {/* Header colonne */}
                 <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr 1fr 44px 28px', gap: '6px', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#71717a', padding: '0 4px', marginBottom: '4px' }}>
                   <div>set</div><div>kg</div><div>rip.</div><div></div><div></div>
