@@ -249,23 +249,24 @@ useEffect(() => {
           phone: a.phone || '',
           notes: a.notes || '',
           tipo: a.tipo || 'online',
-          checkInEnabled: false,
-          createdAt: new Date(a.created_at || Date.now()).getTime(),
-          fromSupabase: true,
-        }));
-        setData(d => ({
-          ...d,
-          clients: [
-            ...(d.clients || []).filter(c => !c.fromSupabase), 
-            ...mapped,
-          ],
-        }));
-      } catch (err) {
-        console.error('Errore atleti Supabase:', err);
-      }
-    };
-    fetchAthletes();
-  }, []);
+        fase: a.fase || 'bulk',
+        checkInEnabled: false,
+        createdAt: new Date(a.created_at || Date.now()).getTime(),
+        fromSupabase: true,
+      }));
+      setData(d => ({
+        ...d,
+        clients: [
+          ...(d.clients || []).filter(c => !c.fromSupabase), 
+          ...mapped,
+        ],
+      }));
+    } catch (err) {
+      console.error('Errore atleti Supabase:', err);
+    }
+  };
+  fetchAthletes();
+}, []);
   
   useEffect(() => {
   if (view.name !== 'client' || !view.clientId) return;
@@ -292,7 +293,7 @@ useEffect(() => {
             id: a.id, name: a.name || '', surname: a.surname || '',
             clientCode: '', dob: a.dob || '', gender: a.gender || '',
             phone: a.phone || '', notes: a.notes || '',
-            tipo: a.tipo || 'online', checkInEnabled: false,
+            tipo: a.tipo || 'online', fase: a.fase || 'bulk', checkInEnabled: false,
             createdAt: new Date(a.created_at || Date.now()).getTime(),
             fromSupabase: true,
           }));
@@ -657,7 +658,13 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
         {view.name === 'editClient' && currentClient && (
           <ClientForm
             client={currentClient}
-            onSave={(c) => { updateClient(currentClient.id, c); setView({ name: 'client', clientId: currentClient.id }); }}
+            onSave={async (c) => {
+              updateClient(currentClient.id, c);
+              if (currentClient.fromSupabase) {
+                await supabase.from('profiles').update({ fase: c.fase }).eq('id', currentClient.id);
+              }
+              setView({ name: 'client', clientId: currentClient.id });
+            }}
             onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
           />
         )}
@@ -1108,6 +1115,27 @@ function ClientForm({ client, onSave, onCancel }) {
                     ? (o.color === 'sky' ? 'bg-sky-500 text-white shadow-lg shadow-sky-500/30'
                       : o.color === 'amber' ? 'bg-amber-500 text-white shadow-lg shadow-amber-500/30'
                       : 'bg-red-500 text-white shadow-lg shadow-red-500/30')
+                    : 'bg-zinc-800/60 text-zinc-400 hover:bg-zinc-800'}`}
+                >{o.label}</button>
+              );
+            })}
+         </div>
+        </div>
+        <div className="mt-3">
+          <label className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5 block">Fase nutrizionale</label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              { id: 'bulk', label: 'Bulk' },
+              { id: 'mantenimento', label: 'Mantenimento' },
+              { id: 'cut', label: 'Cut' },
+            ].map(o => {
+              const active = (form.fase || 'bulk') === o.id;
+              return (
+                <button
+                  key={o.id}
+                  onClick={() => set('fase', o.id)}
+                  className={`py-2.5 rounded-lg text-xs font-bold transition ${active
+                    ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
                     : 'bg-zinc-800/60 text-zinc-400 hover:bg-zinc-800'}`}
                 >{o.label}</button>
               );
