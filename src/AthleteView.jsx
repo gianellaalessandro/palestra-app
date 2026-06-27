@@ -413,9 +413,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                   <span style={{ fontWeight: 'bold', flex: 1 }}>{ex.name}</span>
                   {allDone && <span style={{ fontSize: '10px', textTransform: 'uppercase', color: '#ef4444', fontWeight: 'bold' }}>✓ Fatto</span>}
                 </div>
-                <div style={{ fontSize: '12px', color: '#71717a', marginBottom: '10px' }}>
-                  Obiettivo: {ex.targetReps || '–'} rip. · Recupero {ex.targetRest || '–'}
-                </div>
+                
                 <div style={{ fontSize: '12px', color: '#71717a', marginBottom: '10px' }}>
                   Obiettivo: {ex.targetReps || '–'} rip. · Recupero {ex.targetRest || '–'}
                 </div>
