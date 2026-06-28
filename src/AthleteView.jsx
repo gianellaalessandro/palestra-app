@@ -512,6 +512,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
           </button>
       </div>
     </div>
+   </div>
   );
 }
 
