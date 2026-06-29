@@ -993,9 +993,20 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
           </div>
         </div>
       )}
+
+      {missingCheckIns.length > 0 && (
+        <div className="bg-purple-500/10 border border-purple-500/30 rounded-xl p-3 mb-4 flex items-start gap-2.5">
+          <Heart className="w-4 h-4 text-purple-400 mt-0.5 shrink-0" />
+          <div className="flex-1 text-xs">
+            <div className="font-bold text-purple-300 mb-1">{missingCheckIns.length} {missingCheckIns.length === 1 ? 'check-in mancante' : 'check-in mancanti'} questa settimana</div>
+            <div className="text-purple-300/70 text-[11px]">
+              {missingCheckIns.slice(0, 3).map(c => <div key={c.id}>{c.name} {c.surname}</div>)}
+              {missingCheckIns.length > 3 && <div>...e altri {missingCheckIns.length - 3}</div>}
+            </div>
+          </div>
+        </div>
+      )}
       <div className="relative mb-3">
-        <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-        <input
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="Cerca cliente o ID..."
