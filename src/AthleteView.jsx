@@ -622,6 +622,36 @@ function AthleteWorkouts({ athleteId, onClose }) {
         <h1 style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '40px', lineHeight: 1, margin: '0 0 4px' }}>I MIEI ALLENAMENTI</h1>
         <p style={{ fontSize: '12px', color: '#71717a', margin: '0 0 24px' }}>Le tue schede personalizzate</p>
 
+        {(() => {
+          const allDates = Object.values(sessions).flat().map(s => s.date).filter(Boolean);
+          if (allDates.length === 0) return null;
+          const weekKey = (d) => {
+            const date = new Date(d);
+            const day = (date.getUTCDay() + 6) % 7;
+            const monday = new Date(date);
+            monday.setUTCDate(date.getUTCDate() - day);
+            return monday.toISOString().slice(0, 10);
+          };
+          const weeksSorted = Array.from(new Set(allDates.map(weekKey))).sort().reverse();
+          let streak = 1;
+          let cur = new Date(weeksSorted[0]);
+          for (let i = 1; i < weeksSorted.length; i++) {
+            const prevWeek = new Date(cur);
+            prevWeek.setUTCDate(prevWeek.getUTCDate() - 7);
+            if (prevWeek.toISOString().slice(0, 10) === weeksSorted[i]) { streak++; cur = prevWeek; } else break;
+          }
+          if (streak < 2) return null;
+          return (
+            <div style={{ background: 'linear-gradient(135deg, rgba(249,115,22,0.15), rgba(239,68,68,0.08))', border: '1px solid rgba(249,115,22,0.3)', borderRadius: '16px', padding: '16px', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <span style={{ fontSize: '32px' }}>🔥</span>
+              <div>
+                <div style={{ fontWeight: 'bold', fontSize: '18px' }}>{streak} settimane di fila</div>
+                <div style={{ fontSize: '12px', color: '#a1a1aa', marginTop: '2px' }}>Ti sei allenato ogni settimana, continua così</div>
+              </div>
+            </div>
+          );
+        })()}
+
   
         {loading && <div style={{ textAlign: 'center', padding: '40px', color: '#71717a', fontSize: '13px' }}>Caricamento…</div>}
 
