@@ -447,7 +447,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                       <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '3px', lineHeight: 1.4 }}>{sugg.messaggio}</div>
                     </div>
                   );
-                );
+                
                 })()}
                 {(() => {
                   const recordStorico = Math.max(0, ...previousSessions.flatMap(s => {
