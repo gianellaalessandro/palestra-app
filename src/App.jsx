@@ -1006,7 +1006,9 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
           </div>
         </div>
       )}
-      <div className="relative mb-3">
+     <div className="relative mb-3">
+        <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+        <input
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="Cerca cliente o ID..."
