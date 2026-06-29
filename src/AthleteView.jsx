@@ -582,7 +582,8 @@ function AthleteWorkouts({ athleteId, onClose }) {
         name: row.name,
         description: row.description || '',
         exercises: row.exercises || [],
-        createdAt: row.created_at,
+       createdAt: row.created_at,
+        expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : null,
       })));
       setSessions(grouped);
       setLoading(false);
