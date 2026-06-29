@@ -447,7 +447,27 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                       <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '3px', lineHeight: 1.4 }}>{sugg.messaggio}</div>
                     </div>
                   );
+                );
                 })()}
+                {(() => {
+                  const recordStorico = Math.max(0, ...previousSessions.flatMap(s => {
+                    const e = s.exerciseLogs?.[exIdx];
+                    return e?.sets?.map(x => Number(x.weight) || 0) || [];
+                  }));
+                  if (recordStorico === 0) return null;
+                  const setPR = ex.sets.find(s => s.done && Number(s.weight) > recordStorico);
+                  if (!setPR) return null;
+                  return (
+                    <div style={{ background: 'linear-gradient(135deg, rgba(251,191,36,0.15), rgba(251,191,36,0.05))', border: '1px solid rgba(251,191,36,0.35)', borderRadius: '8px', padding: '10px 12px', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ fontSize: '22px' }}>🏆</span>
+                      <div>
+                        <div style={{ fontWeight: 'bold', fontSize: '13px', color: '#fbbf24' }}>Nuovo record personale!</div>
+                        <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '2px' }}>{setPR.weight}kg — il tuo precedente massimo era {recordStorico}kg</div>
+                      </div>
+                    </div>
+                  );
+                })()}
+                {/* Header colonne */}
                 {/* Header colonne */}
                 <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr 1fr 44px 28px', gap: '6px', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#71717a', padding: '0 4px', marginBottom: '4px' }}>
                   <div>set</div><div>kg</div><div>rip.</div><div></div><div></div>
