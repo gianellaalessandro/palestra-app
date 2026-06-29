@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Users, Plus, ArrowLeft, Trash2, Edit3, Save, X, Activity,
-  Ruler, Dumbbell, Calendar, TrendingUp, Play, Video, ChevronRight, 
+  Ruler, Dumbbell, Calendar, TrendingUp, TrendingDown, Play, Video, ChevronRight,
   User, Search, BarChart3, Clock, Repeat, Layers, FileText,
   Utensils, Pill, Target, Coffee, Sun, Moon, Cookie, Settings, ChevronLeft,   
   MessageCircle, Check, Heart, Send, Bell, Smile, Frown, Meh
@@ -1397,8 +1397,38 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
     }) : [];
   const fatDash = fatNow != null ? (Number(fatNow) / 100) * 477.5 : 0;
 
+  const volumeAlert = (() => {
+    const weekKey = (d) => {
+      const date = new Date(d);
+      const day = (date.getUTCDay() + 6) % 7;
+      const monday = new Date(date);
+      monday.setUTCDate(date.getUTCDate() - day);
+      return monday.toISOString().slice(0, 10);
+    };
+    const perWeek = {};
+    allSessions.forEach(s => {
+      const k = weekKey(s.date);
+      const vol = (s.exerciseLogs || []).reduce((t, ex) => t + (ex.sets || []).reduce((t2, set) => t2 + (parseFloat(set.weight) || 0) * (parseFloat(set.reps) || 0), 0), 0);
+      perWeek[k] = (perWeek[k] || 0) + vol;
+    });
+    const weeks = Object.keys(perWeek).sort();
+    if (weeks.length < 3) return null;
+    const last3 = weeks.slice(-3).map(k => perWeek[k]);
+    if (last3[0] > last3[1] && last3[1] > last3[2] && last3[0] > 0) {
+      const calo = Math.round(((last3[0] - last3[2]) / last3[0]) * 100);
+      if (calo >= 10) return calo;
+    }
+    return null;
+  })();
+
   return (
     <div className="space-y-4">
+      {volumeAlert && (
+        <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 flex items-start gap-2.5">
+          <TrendingDown className="w-4 h-4 text-red-400 mt-0.5 shrink-0" />
+          <div className="text-xs text-red-300">Volume totale in calo del {volumeAlert}% nelle ultime 3 settimane. Possibile segnale di stanchezza o calo di motivazione.</div>
+        </div>
+      )}
       {latest ? (
         <div className="grid grid-cols-2 gap-2">
           {latest.body?.weight != null && <StatCard label="Peso" value={latest.body.weight} unit="kg" />}
