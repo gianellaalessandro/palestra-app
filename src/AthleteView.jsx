@@ -468,7 +468,6 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                   );
                 })()}
                 {/* Header colonne */}
-                {/* Header colonne */}
                 <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr 1fr 44px 28px', gap: '6px', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#71717a', padding: '0 4px', marginBottom: '4px' }}>
                   <div>set</div><div>kg</div><div>rip.</div><div></div><div></div>
                 </div>
