@@ -2128,13 +2128,13 @@ function WorkoutsTab({ workouts, sessions, onNew, onOpen, onEdit, onDelete }) {
 function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary, onSaveAsTemplate, onOpenTemplates }) {
   const [name, setName] = useState(workout?.name || '');
   const [description, setDescription] = useState(workout?.description || '');
-  const [validityDays, setValidityDays] = useState(workout?.validityDays || 45);
+  const [exercises, setExercises] = useState(workout?.exercises || [{ name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare' }]);
   const [frequency, setFrequency] = useState(workout?.frequency || 3);
-  const [exercises, setExercises] = useState(workout?.exercises || [{ name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '' }]);
+  const [exercises, setExercises] = useState(workout?.exercises || [{ name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare' }]);
   const [pickerOpen, setPickerOpen] = useState(null); // null or exercise index
 
-const addSuperset = () => setExercises(ex => { const g = Date.now(); return [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', supersetGroup: g, supersetPair: false }, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', supersetGroup: g, supersetPair: true }]; });
-  const addEx = () => setExercises(ex => [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '' }]);
+const addSuperset = () => setExercises(ex => { const g = Date.now(); return [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare', supersetGroup: g, supersetPair: false }, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare', supersetGroup: g, supersetPair: true }]; });
+  const addEx = () => setExercises(ex => [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare' }]);
   const updEx = (i, k, v) => setExercises(ex => ex.map((e, idx) => idx === i ? { ...e, [k]: v } : e));
   const delEx = (i) => setExercises(ex => ex.filter((_, idx) => idx !== i));
 
@@ -2260,6 +2260,26 @@ const addSuperset = () => setExercises(ex => { const g = Date.now(); return [...
               </div>
               <Field label="Video URL (YouTube / Vimeo / link)" value={e.videoUrl} onChange={v => updEx(i, 'videoUrl', v)} placeholder="https://youtube.com/..." />
               <Field label="Note esercizio" value={e.notes} onChange={v => updEx(i, 'notes', v)} placeholder="Tecnica, range, tempo..." />
+              <div className="mt-2">
+                <label className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5 block">Tipo esercizio</label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { id: 'multiarticolare', label: 'Multiarticolare' },
+                    { id: 'isolamento', label: 'Isolamento' },
+                  ].map(o => {
+                    const active = (e.categoria || 'multiarticolare') === o.id;
+                    return (
+                      <button
+                        key={o.id}
+                        onClick={() => updEx(i, 'categoria', o.id)}
+                        className={`py-2.5 rounded-lg text-xs font-bold transition ${active
+                          ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
+                          : 'bg-zinc-800/60 text-zinc-400 hover:bg-zinc-800'}`}
+                      >{o.label}</button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         ))}
