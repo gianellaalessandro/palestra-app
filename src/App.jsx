@@ -935,7 +935,6 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
         </div>
       )}
 
-      )}
 
       {inactiveClients.length > 0 && (
         <div className="bg-sky-500/10 border border-sky-500/30 rounded-xl p-3 mb-4 flex items-start gap-2.5">
