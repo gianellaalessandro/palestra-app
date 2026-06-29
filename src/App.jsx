@@ -2153,6 +2153,16 @@ function WorkoutsTab({ workouts, sessions, onNew, onOpen, onEdit, onDelete }) {
                     {wSessions.length > 0 && (
                       <span className="flex items-center gap-1 text-red-500"><Activity className="w-3 h-3" />{wSessions.length} allenamenti</span>
                     )}
+                    {(() => {
+                      if (!w.frequency || !w.createdAt) return null;
+                      const settimaneTrascorse = Math.max(1, Math.ceil((Date.now() - w.createdAt) / (7 * 24 * 60 * 60 * 1000)));
+                      const sessioniAttese = settimaneTrascorse * w.frequency;
+                      const aderenza = Math.min(100, Math.round((wSessions.length / sessioniAttese) * 100));
+                      const colore = aderenza >= 80 ? 'text-emerald-500' : aderenza >= 50 ? 'text-amber-500' : 'text-red-500';
+                      return <span className={`flex items-center gap-1 ${colore}`}><Target className="w-3 h-3" />{aderenza}% aderenza</span>;
+                    })()}
+                      <span className="flex items-center gap-1 text-red-500"><Activity className="w-3 h-3" />{wSessions.length} allenamenti</span>
+                    )}
                     {last && (
                       <span className="text-zinc-500">ultimo: {new Date(last.date).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' })}</span>
                     )}
