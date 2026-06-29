@@ -204,6 +204,17 @@ function ProgressView({ athleteId, onClose }) {
         <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#a1a1aa', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', marginBottom: '16px', padding: 0 }}>← Indietro</button>
         <h1 style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '40px', lineHeight: 1, margin: '0 0 4px' }}>I MIEI PROGRESSI</h1>
         <p style={{ fontSize: '12px', color: '#71717a', margin: '0 0 24px' }}>{latest ? `Ultima misurazione: ${fmtDate(latest.date || latest.created_at)}` : 'Le tue misurazioni'}</p>
+        {(() => {
+          if (!latest) return null;
+          const giorni = Math.floor((Date.now() - new Date(latest.date || latest.created_at).getTime()) / (1000 * 60 * 60 * 24));
+          if (giorni < 10) return null;
+          return (
+            <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '12px', padding: '12px 14px', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '16px' }}>📏</span>
+              <div style={{ fontSize: '12px', color: '#a1a1aa' }}>Non aggiorni le tue misure da {giorni} giorni. Aggiornale per seguire meglio i tuoi progressi.</div>
+            </div>
+          );
+        })()}
         {loading && <div style={{ textAlign: 'center', padding: '40px', color: '#71717a', fontSize: '13px' }}>Caricamento…</div>}
         {!loading && rows.length === 0 && (
           <div style={{ textAlign: 'center', padding: '48px 20px', border: '1px dashed #27272a', borderRadius: '16px' }}>
