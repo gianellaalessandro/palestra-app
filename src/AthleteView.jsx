@@ -661,6 +661,40 @@ function AthleteWorkouts({ athleteId, onClose }) {
                 <div style={{ fontSize: '12px', color: '#a1a1aa', marginTop: '2px' }}>Ti sei allenato ogni settimana, continua così</div>
               </div>
             </div>
+          
+      );
+        })()}
+
+        {(() => {
+          const weekKey = (d) => {
+            const date = new Date(d);
+            const day = (date.getUTCDay() + 6) % 7;
+            const monday = new Date(date);
+            monday.setUTCDate(date.getUTCDate() - day);
+            return monday.toISOString().slice(0, 10);
+          };
+          const thisWeekKey = weekKey(new Date());
+          const sessioniSettimana = Object.values(sessions).flat().filter(s => s.date && weekKey(s.date) === thisWeekKey);
+          if (sessioniSettimana.length === 0) return null;
+          const kgTotali = sessioniSettimana.reduce((tot, s) => {
+            return tot + (s.exerciseLogs || []).reduce((t2, ex) => {
+              return t2 + (ex.sets || []).filter(set => set.done).reduce((t3, set) => t3 + (Number(set.weight) || 0) * (Number(set.reps) || 0), 0);
+            }, 0);
+          }, 0);
+          return (
+            <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '16px', marginBottom: '20px' }}>
+              <div style={{ fontWeight: 'bold', fontSize: '14px', marginBottom: '12px' }}>La tua settimana</div>
+              <div style={{ display: 'flex', gap: '16px' }}>
+                <div>
+                  <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#4ade80' }}>{sessioniSettimana.length}</div>
+                  <div style={{ fontSize: '10px', color: '#71717a' }}>sedute fatte</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '20px', fontWeight: 'bold' }}>{kgTotali >= 1000 ? (kgTotali / 1000).toFixed(1) + 't' : Math.round(kgTotali) + 'kg'}</div>
+                  <div style={{ fontSize: '10px', color: '#71717a' }}>kg totali spostati</div>
+                </div>
+              </div>
+            </div>
           );
         })()}
 
