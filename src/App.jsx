@@ -857,6 +857,23 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
     return count;
   }, [checkIns]);
 
+  // Clients with check-in enabled but no check-in this week
+  const missingCheckIns = useMemo(() => {
+    const weekKey = (d) => {
+      const date = new Date(d);
+      const day = (date.getUTCDay() + 6) % 7;
+      const monday = new Date(date);
+      monday.setUTCDate(date.getUTCDate() - day);
+      return monday.toISOString().slice(0, 10);
+    };
+    const thisWeek = weekKey(new Date());
+    return clients.filter(c => {
+      if (!c.checkInEnabled) return false;
+      const list = checkIns?.[c.id] || [];
+      return !list.some(ci => weekKey(ci.date) === thisWeek);
+    });
+  }, [clients, checkIns]);
+
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
     return clients
