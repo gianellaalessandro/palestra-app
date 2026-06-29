@@ -2130,7 +2130,7 @@ function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary
   const [description, setDescription] = useState(workout?.description || '');
   const [exercises, setExercises] = useState(workout?.exercises || [{ name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare' }]);
   const [frequency, setFrequency] = useState(workout?.frequency || 3);
-  const [exercises, setExercises] = useState(workout?.exercises || [{ name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare' }]);
+  
   const [pickerOpen, setPickerOpen] = useState(null); // null or exercise index
 
 const addSuperset = () => setExercises(ex => { const g = Date.now(); return [...ex, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare', supersetGroup: g, supersetPair: false }, { name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare', supersetGroup: g, supersetPair: true }]; });
