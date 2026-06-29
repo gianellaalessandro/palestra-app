@@ -639,6 +639,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             clients={data.clients}
             measurements={data.measurements}
             workouts={data.workouts}
+            sessions={data.sessions}
             messages={data.messages}
             checkIns={data.checkIns}
             search={search}
@@ -796,7 +797,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
   }
             
   // ----------- HOME VIEW -----------
-function HomeView({ clients, measurements, workouts, messages, checkIns, search, setSearch, onOpen, onAdd, onOpenMessages, onOpenCheckIns }) {
+function HomeView({ clients, measurements, workouts, sessions, messages, checkIns, search, setSearch, onOpen, onAdd, onOpenMessages, onOpenCheckIns }) {
   const [tipoFilter, setTipoFilter] = useState('all');
 
   // Compute notifications
@@ -828,10 +829,12 @@ function HomeView({ clients, measurements, workouts, messages, checkIns, search,
     const fiveDaysAgo = Date.now() - 5 * 24 * 60 * 60 * 1000;
     return clients.filter(c => {
       if (c.tipo !== 'online' && c.tipo !== 'both') return false;
-      // Would need sessions here; we don't have them prop; skip for now
-      return false;
+      const clientSessions = Object.values(sessions?.[c.id] || {}).flat();
+      if (clientSessions.length === 0) return false;
+      const lastDate = Math.max(...clientSessions.map(s => new Date(s.date).getTime()));
+      return lastDate < fiveDaysAgo;
     });
-  }, [clients]);
+  }, [clients, sessions]);
 
   // New check-ins in last 24h
   const recentCheckIns = useMemo(() => {
@@ -927,6 +930,26 @@ function HomeView({ clients, measurements, workouts, messages, checkIns, search,
                 );
               })}
               {expiringSoon.length > 2 && <div>...e altri {expiringSoon.length - 2}</div>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      )}
+
+      {inactiveClients.length > 0 && (
+        <div className="bg-sky-500/10 border border-sky-500/30 rounded-xl p-3 mb-4 flex items-start gap-2.5">
+          <Clock className="w-4 h-4 text-sky-400 mt-0.5 shrink-0" />
+          <div className="flex-1 text-xs">
+            <div className="font-bold text-sky-300 mb-1">{inactiveClients.length} {inactiveClients.length === 1 ? 'atleta inattivo' : 'atleti inattivi'}</div>
+            <div className="text-sky-300/70 text-[11px]">
+              {inactiveClients.slice(0, 3).map(c => {
+                const clientSessions = Object.values(sessions?.[c.id] || {}).flat();
+                const lastDate = Math.max(...clientSessions.map(s => new Date(s.date).getTime()));
+                const days = Math.floor((Date.now() - lastDate) / (24 * 60 * 60 * 1000));
+                return <div key={c.id}>{c.name} {c.surname} · {days}g senza allenarsi</div>;
+              })}
+              {inactiveClients.length > 3 && <div>...e altri {inactiveClients.length - 3}</div>}
             </div>
           </div>
         </div>
