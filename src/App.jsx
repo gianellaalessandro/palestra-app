@@ -2161,10 +2161,9 @@ function WorkoutsTab({ workouts, sessions, onNew, onOpen, onEdit, onDelete }) {
                       const colore = aderenza >= 80 ? 'text-emerald-500' : aderenza >= 50 ? 'text-amber-500' : 'text-red-500';
                       return <span className={`flex items-center gap-1 ${colore}`}><Target className="w-3 h-3" />{aderenza}% aderenza</span>;
                     })()}
-                   <span className="flex items-center gap-1 text-red-500"><Activity className="w-3 h-3" />{wSessions.length} allenamenti</span>
-                    )}
                     {last && (
                       <span className="text-zinc-500">ultimo: {new Date(last.date).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' })}</span>
+                      
                     )}
                   </div>
                 </div>
