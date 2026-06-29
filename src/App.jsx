@@ -836,6 +836,17 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
     });
   }, [clients, sessions]);
 
+  // Clients without active workout (expired or never created)
+  const noWorkoutClients = useMemo(() => {
+    const now = Date.now();
+    return clients.filter(c => {
+      const wList = workouts?.[c.id] || [];
+      if (wList.length === 0) return true;
+      const hasActive = wList.some(w => !w.expiresAt || w.expiresAt > now);
+      return !hasActive;
+    });
+  }, [clients, workouts]);
+
   // New check-ins in last 24h
   const recentCheckIns = useMemo(() => {
     let count = 0;
@@ -953,7 +964,18 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
           </div>
         </div>
       )}
-
+      {noWorkoutClients.length > 0 && (
+        <div className="bg-orange-500/10 border border-orange-500/30 rounded-xl p-3 mb-4 flex items-start gap-2.5">
+          <FileText className="w-4 h-4 text-orange-400 mt-0.5 shrink-0" />
+          <div className="flex-1 text-xs">
+            <div className="font-bold text-orange-300 mb-1">{noWorkoutClients.length} {noWorkoutClients.length === 1 ? 'atleta senza scheda attiva' : 'atleti senza scheda attiva'}</div>
+            <div className="text-orange-300/70 text-[11px]">
+              {noWorkoutClients.slice(0, 3).map(c => <div key={c.id}>{c.name} {c.surname}</div>)}
+              {noWorkoutClients.length > 3 && <div>...e altri {noWorkoutClients.length - 3}</div>}
+            </div>
+          </div>
+        </div>
+      )}
       <div className="relative mb-3">
         <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
         <input
