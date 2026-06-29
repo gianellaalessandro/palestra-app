@@ -682,11 +682,22 @@ function AthleteWorkouts({ athleteId, onClose }) {
               const lastSession = wSessions[wSessions.length - 1];
               return (
                 <div key={w.id} style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '16px' }}>
-                  {/* Header scheda */}
+                 {/* Header scheda */}
                   <div style={{ marginBottom: '12px' }}>
                     <div style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '22px', lineHeight: 1, marginBottom: '4px' }}>{w.name}</div>
                     {w.description && <div style={{ fontSize: '12px', color: '#a1a1aa' }}>{w.description}</div>}
                   </div>
+                  {(() => {
+                    if (!w.expiresAt) return null;
+                    const giorni = Math.ceil((w.expiresAt - Date.now()) / (1000 * 60 * 60 * 24));
+                    if (giorni > 7 || giorni < 0) return null;
+                    return (
+                      <div style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: '8px', padding: '8px 12px', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '14px' }}>📅</span>
+                        <div style={{ fontSize: '12px', color: '#93c5fd' }}>La tua scheda scade tra <strong>{giorni} {giorni === 1 ? 'giorno' : 'giorni'}</strong>. Contatta il coach per il rinnovo.</div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Info esercizi + sessioni */}
                   <div style={{ display: 'flex', gap: '16px', marginBottom: '14px' }}>
