@@ -887,8 +887,7 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
     both: { label: 'Misto', color: 'red', dot: 'bg-red-500' },
   };
 
-  const hasAlerts = unreadMessages > 0 || expiringSoon.length > 0 || recentCheckIns > 0;
-
+  
   return (
     <div>
       <div className="mb-6">
