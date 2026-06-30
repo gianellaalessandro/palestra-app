@@ -887,7 +887,13 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
     both: { label: 'Misto', color: 'red', dot: 'bg-red-500' },
   };
 
-  
+  const trainedToday = useMemo(() => {
+    const oggi = new Date().toISOString().slice(0, 10);
+    return clients.filter(c => {
+      const clientSessions = Object.values(sessions?.[c.id] || {}).flat();
+      return clientSessions.some(s => s.date && new Date(s.date).toISOString().slice(0, 10) === oggi);
+    }).length;
+  }, [clients, sessions]);
   return (
     <div>
       <div className="mb-6">
@@ -903,6 +909,26 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
           className="text-white"
         >
           {clients.length} {clients.length === 1 ? 'atleta' : 'atleti'}
+        </div>
+      </div>
+
+      <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-3 mb-4">
+        <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold mb-2">Oggi</div>
+        <div className="flex items-center justify-around text-center">
+          <div>
+            <div className="text-xl font-bold text-emerald-400">{trainedToday}</div>
+            <div className="text-[10px] text-zinc-500">allenati</div>
+          </div>
+          <div className="w-px h-8 bg-zinc-800" />
+          <div>
+            <div className="text-xl font-bold text-white">{unreadMessages}</div>
+            <div className="text-[10px] text-zinc-500">messaggi</div>
+          </div>
+          <div className="w-px h-8 bg-zinc-800" />
+          <div>
+            <div className="text-xl font-bold text-sky-400">{recentCheckIns}</div>
+            <div className="text-[10px] text-zinc-500">check-in</div>
+          </div>
         </div>
       </div>
 
