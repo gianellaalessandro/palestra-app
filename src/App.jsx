@@ -1387,7 +1387,7 @@ function ClientView({ client, measurements, workouts, sessions, nutritionLog, nu
       </div>
 
       {tab === 'overview' && (
-        <OverviewTab latest={latest} measurements={sortedMeas} workouts={workouts} sessions={sessions} />
+       <OverviewTab latest={latest} measurements={sortedMeas} workouts={workouts} sessions={sessions} fase={client.fase} />
       )}
       {tab === 'measurements' && (
         <MeasurementsTab measurements={sortedMeas} onNew={onNewMeasurement} onDelete={onDeleteMeasurement} onEdit={onEditMeasurement} />
@@ -1411,7 +1411,7 @@ function ClientView({ client, measurements, workouts, sessions, nutritionLog, nu
 }
 
 // ---------- OVERVIEW TAB ----------
-function OverviewTab({ latest, measurements, workouts, sessions }) {
+function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
   // ---- Dati andamento carichi dalle sessioni ----
   const allSessions = Object.values(sessions || {}).flat()
     .sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -1478,7 +1478,30 @@ function OverviewTab({ latest, measurements, workouts, sessions }) {
     const weekKey = (d) => {
       const date = new Date(d);
       const day = (date.getUTCDay() + 6) % 7;
-      const monday = new Date(date);
+      {volumeAlert && (
+        <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 flex items-start gap-2.5">
+          <TrendingDown className="w-4 h-4 text-red-400 mt-0.5 shrink-0" />
+          <div className="text-xs text-red-300">Volume totale in calo del {volumeAlert}% nelle ultime 3 settimane. Possibile segnale di stanchezza o calo di motivazione.</div>
+        </div>
+      )}
+      {(() => {
+        if (!fase || fase === 'mantenimento' || measurements.length < 2) return null;
+        const sorted = [...measurements].sort((a, b) => new Date(a.date || a.created_at) - new Date(b.date || b.created_at));
+        const primo = parseFloat(sorted[0].weight);
+        const ultimo = parseFloat(sorted[sorted.length - 1].weight);
+        if (!primo || !ultimo) return null;
+        const diff = ultimo - primo;
+        let problema = null;
+        if (fase === 'cut' && diff > 0.5) problema = `In fase Cut ma il peso è salito di ${diff.toFixed(1)}kg. Da rivedere insieme.`;
+        if (fase === 'bulk' && diff < -0.5) problema = `In fase Bulk ma il peso è sceso di ${Math.abs(diff).toFixed(1)}kg. Da rivedere insieme.`;
+        if (!problema) return null;
+        return (
+          <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-3 flex items-start gap-2.5">
+            <Activity className="w-4 h-4 text-yellow-400 mt-0.5 shrink-0" />
+            <div className="text-xs text-yellow-300">{problema}</div>
+          </div>
+        );
+      })()}
       monday.setUTCDate(date.getUTCDate() - day);
       return monday.toISOString().slice(0, 10);
     };
