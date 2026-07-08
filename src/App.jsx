@@ -2291,6 +2291,7 @@ function WorkoutForm({ workout, exerciseLibrary, onSave, onCancel, onOpenLibrary
   const [description, setDescription] = useState(workout?.description || '');
   const [exercises, setExercises] = useState(workout?.exercises || [{ name: '', sets: '', reps: '', rest: '', videoUrl: '', notes: '', categoria: 'multiarticolare' }]);
   const [frequency, setFrequency] = useState(workout?.frequency || 3);
+  const [validityDays, setValidityDays] = useState(workout?.validityDays || 45);
   
   const [pickerOpen, setPickerOpen] = useState(null); // null or exercise index
 
