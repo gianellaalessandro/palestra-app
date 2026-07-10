@@ -336,13 +336,11 @@ function AuthScreen() {
   const handleSignup = async () => {
     setError(''); setInfo(''); setLoading(true);
 
-    const { data: invite, error: inviteError } = await supabase
-      .from('invitation_codes')
-      .select('*')
-      .eq('code', inviteCode.trim().toUpperCase())
-      .eq('used', false)
-      .maybeSingle();
+    const cleanCode = inviteCode.trim().toUpperCase();
+    const { data: inviteRows, error: inviteError } = await supabase
+      .rpc('validate_invitation_code', { p_code: cleanCode });
 
+    const invite = inviteRows?.[0];
     if (inviteError || !invite) {
       setError('Codice invito non valido o gia utilizzato');
       setLoading(false);
@@ -369,10 +367,7 @@ function AuthScreen() {
 
     if (data.user) {
       await supabase.from('profiles').update({ surname }).eq('id', data.user.id);
-      await supabase.from('invitation_codes').update({
-        used: true,
-        used_by: data.user.id,
-      }).eq('id', invite.id);
+      await supabase.rpc('redeem_invitation_code', { p_code: cleanCode, p_user_id: data.user.id });
     }
 
     setInfo('Registrazione completata! Ora puoi accedere.');
