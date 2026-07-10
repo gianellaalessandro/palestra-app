@@ -1,9 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { supabase } from './supabase.js';
-import AthleteView from './AthleteView.jsx';
-import CoachAthleteDiet from './CoachAthleteDiet.jsx';
+
+const AthleteView = lazy(() => import('./AthleteView.jsx'));
+const CoachAthleteDiet = lazy(() => import('./CoachAthleteDiet.jsx'));
 
 export const UserContext = React.createContext(null);
+
+function LoadingScreen() {
+  return (
+    <div style={{ minHeight: '100vh', background: '#09090b', color: '#a1a1aa', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px' }}>
+      Caricamento...
+    </div>
+  );
+}
 
 export default function AuthGate({ children }) {
   const [loading, setLoading] = useState(true);
@@ -87,7 +96,7 @@ export default function AuthGate({ children }) {
 
   return (
     <UserContext.Provider value={{ session, profile, signOut, refreshProfile: () => loadProfile(session.user.id) }}>
-      {isCoach ? children : <AthleteView />}
+      {isCoach ? children : <Suspense fallback={<LoadingScreen />}><AthleteView /></Suspense>}
 
       {isCoach && (
         <button
@@ -292,11 +301,13 @@ function SettingsPanel({ onClose, userId }) {
       </div>
 
       {viewingAthlete && (
-        <CoachAthleteDiet
-          athleteId={viewingAthlete.id}
-          athleteName={((viewingAthlete.name || '') + ' ' + (viewingAthlete.surname || '')).trim() || 'Atleta'}
-          onClose={() => setViewingAthlete(null)}
-        />
+        <Suspense fallback={<LoadingScreen />}>
+          <CoachAthleteDiet
+            athleteId={viewingAthlete.id}
+            athleteName={((viewingAthlete.name || '') + ' ' + (viewingAthlete.surname || '')).trim() || 'Atleta'}
+            onClose={() => setViewingAthlete(null)}
+          />
+        </Suspense>
       )}
     </div>
   );
