@@ -780,6 +780,91 @@ function AthleteWorkouts({ athleteId, onClose }) {
   );
 }
 
+// ---------- MESSAGGI CON IL COACH ----------
+function AthleteChat({ athleteId, onClose }) {
+  const [messages, setMessages] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+
+  const loadMessages = async () => {
+    const { data, error } = await supabase
+      .from('messages')
+      .select('*')
+      .eq('athlete_id', athleteId)
+      .order('created_at', { ascending: true });
+    if (error) console.error('Errore caricamento messaggi:', error);
+    setMessages(data || []);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    if (!athleteId) { setLoading(false); return; }
+    loadMessages();
+    supabase.from('messages').update({ read: true })
+      .eq('athlete_id', athleteId).eq('from_role', 'coach').eq('read', false)
+      .then(() => {});
+
+    const channel = supabase
+      .channel(`realtime-athlete-messages-${athleteId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `athlete_id=eq.${athleteId}` }, loadMessages)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [athleteId]);
+
+  const send = async () => {
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setDraft('');
+    const { error } = await supabase.from('messages').insert({ athlete_id: athleteId, from_role: 'athlete', text, read: false });
+    if (error) console.error('Errore invio messaggio:', error);
+    setSending(false);
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: '#09090b', color: 'white', fontFamily: 'Manrope, sans-serif', zIndex: 50, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '16px 20px', borderBottom: '1px solid #27272a', display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
+        <button onClick={onClose} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '18px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
+        <div style={{ fontSize: '16px', fontWeight: 'bold' }}>💬 Messaggi con il coach</div>
+      </div>
+
+      <div style={{ flex: 1, overflowY: 'auto', padding: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {loading ? (
+          <div style={{ textAlign: 'center', color: '#71717a', fontSize: '13px', padding: '20px' }}>Caricamento...</div>
+        ) : messages.length === 0 ? (
+          <div style={{ textAlign: 'center', color: '#71717a', fontSize: '13px', padding: '20px' }}>Nessun messaggio. Scrivi al tuo coach!</div>
+        ) : (
+          messages.map(m => (
+            <div key={m.id} style={{ display: 'flex', justifyContent: m.from_role === 'athlete' ? 'flex-end' : 'flex-start' }}>
+              <div style={{ maxWidth: '75%', borderRadius: '16px', padding: '8px 12px', background: m.from_role === 'athlete' ? '#ef4444' : '#27272a', color: 'white' }}>
+                <div style={{ fontSize: '14px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.text}</div>
+                <div style={{ fontSize: '9px', marginTop: '4px', opacity: 0.7 }}>{new Date(m.created_at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div style={{ padding: '12px 16px', borderTop: '1px solid #27272a', display: 'flex', gap: '8px', flexShrink: 0 }}>
+        <textarea
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+          placeholder="Scrivi un messaggio..."
+          rows={1}
+          style={{ flex: 1, background: '#27272a', border: 'none', borderRadius: '16px', padding: '10px 14px', color: 'white', fontSize: '14px', resize: 'none', outline: 'none', maxHeight: '100px' }}
+        />
+        <button
+          onClick={send}
+          disabled={!draft.trim() || sending}
+          style={{ width: '40px', height: '40px', borderRadius: '50%', background: '#ef4444', border: 'none', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0, opacity: (!draft.trim() || sending) ? 0.5 : 1 }}
+        >➤</button>
+      </div>
+    </div>
+  );
+}
+
 // ---------- MAIN ATHLETE VIEW ----------
 export default function AthleteView() {
   const { profile, session } = useContext(UserContext);
@@ -794,6 +879,24 @@ export default function AthleteView() {
   const [lastWeight, setLastWeight] = useState(null);
   const [lastFat, setLastFat] = useState(null);
   const [activeWorkoutName, setActiveWorkoutName] = useState(null);
+  const [unreadMsgCount, setUnreadMsgCount] = useState(0);
+
+  useEffect(() => {
+    if (!athleteId) return;
+    const loadUnread = async () => {
+      const { count } = await supabase
+        .from('messages')
+        .select('id', { count: 'exact', head: true })
+        .eq('athlete_id', athleteId).eq('from_role', 'coach').eq('read', false);
+      setUnreadMsgCount(count || 0);
+    };
+    loadUnread();
+    const channel = supabase
+      .channel(`realtime-athlete-unread-${athleteId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `athlete_id=eq.${athleteId}` }, loadUnread)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [athleteId]);
 
   useEffect(() => {
     if (!athleteId) return;
@@ -844,7 +947,7 @@ const sections = [
     { svg: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2" strokeLinecap="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>, title: 'LA MIA DIETA', description: 'Conta calorie e macro', color: '#22c55e', coming: false, key: 'diet' },
     { svg: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>, title: 'I MIEI PROGRESSI', description: 'Misurazioni e foto', color: '#3b82f6', coming: false, key: 'progress' },
     { svg: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2" strokeLinecap="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>, title: 'CHECK-IN', description: 'Come stai oggi?', color: '#f59e0b', coming: true },
-    { svg: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>, title: 'MESSAGGI COACH', description: 'Scrivi al tuo coach', color: '#8b5cf6', coming: true },
+    { svg: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" strokeWidth="2" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>, title: 'MESSAGGI COACH', description: 'Scrivi al tuo coach', color: '#8b5cf6', coming: false, key: 'messages' },
   ];
   
     return (
@@ -857,6 +960,9 @@ const sections = [
       )}
       {openSection === 'progress' && (
         <ProgressView athleteId={athleteId} onClose={() => setOpenSection(null)} />
+      )}
+      {openSection === 'messages' && (
+        <AthleteChat athleteId={athleteId} onClose={() => setOpenSection(null)} />
       )}
 
       {/* HEADER con logo */}
@@ -913,13 +1019,15 @@ const sections = [
           </div>
         </div>
 
-        {/* Coming soon */}
         <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
           <div style={{ flex: 1, background: '#141416', border: '1px solid #1f1f1f', borderRadius: '12px', padding: '12px', display: 'flex', alignItems: 'center', gap: '8px', opacity: 0.5 }}>
             {sections[3].svg}<span style={{ fontSize: '11px', color: '#52525b', fontWeight: 600 }}>Check-in</span>
           </div>
-          <div style={{ flex: 1, background: '#141416', border: '1px solid #1f1f1f', borderRadius: '12px', padding: '12px', display: 'flex', alignItems: 'center', gap: '8px', opacity: 0.5 }}>
-            {sections[4].svg}<span style={{ fontSize: '11px', color: '#52525b', fontWeight: 600 }}>Messaggi</span>
+          <div onClick={() => setOpenSection('messages')} style={{ position: 'relative', flex: 1, background: '#18181b', border: '1px solid #27272a', borderRadius: '12px', padding: '12px', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+            {sections[4].svg}<span style={{ fontSize: '11px', color: '#d4d4d8', fontWeight: 600 }}>Messaggi</span>
+            {unreadMsgCount > 0 && (
+              <span style={{ position: 'absolute', top: '-6px', right: '-6px', width: '18px', height: '18px', borderRadius: '50%', background: '#ef4444', color: 'white', fontSize: '10px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unreadMsgCount}</span>
+            )}
           </div>
         </div>
 

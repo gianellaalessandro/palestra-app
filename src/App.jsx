@@ -207,6 +207,13 @@ const mapSupabaseExercise = (row) => ({
   technique: row.notes || '',
   custom: true,
 });
+const mapSupabaseMessage = (row) => ({
+  id: row.id,
+  from: row.from_role,
+  text: row.text,
+  time: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+  read: row.read,
+});
 // ---------- DESIGN TOKENS (inline so this artifact is self-contained) ----------
 const styles = {
   fontHeading: "'Bebas Neue', sans-serif",
@@ -310,6 +317,27 @@ useEffect(() => {
       }
     };
     loadCustomLibrary();
+  }, []);
+
+  // ---- Messaggi coach<->atleta (Supabase, realtime) ----
+  useEffect(() => {
+    const loadMessages = async () => {
+      const { data: rows, error } = await supabase.from('messages').select('*').order('created_at', { ascending: true });
+      if (error) { console.error('Errore caricamento messaggi:', error); return; }
+      const grouped = {};
+      (rows || []).forEach(row => {
+        if (!grouped[row.athlete_id]) grouped[row.athlete_id] = [];
+        grouped[row.athlete_id].push(mapSupabaseMessage(row));
+      });
+      setData(d => ({ ...d, messages: grouped }));
+    };
+    loadMessages();
+
+    const channel = supabase
+      .channel('realtime-messages')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, loadMessages)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
   }, []);
 
   useEffect(() => {
@@ -661,15 +689,21 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
   };
 
   // ---- Messages mutators ----
-  const sendMessage = (clientId, text, from = 'coach') => setData(d => {
-    const list = d.messages[clientId] || [];
-    const newMsg = { id: uid(), from, text, time: Date.now(), read: from === 'coach' };
-    return { ...d, messages: { ...d.messages, [clientId]: [...list, newMsg] } };
-  });
-  const markMessagesRead = (clientId) => setData(d => ({
-    ...d,
-    messages: { ...d.messages, [clientId]: (d.messages[clientId] || []).map(m => ({ ...m, read: true })) }
-  }));
+  const sendMessage = async (clientId, text, from = 'coach') => {
+    const { error } = await supabase.from('messages').insert({
+      athlete_id: clientId, from_role: from, text, read: from === 'coach',
+    });
+    if (error) console.error('Errore invio messaggio:', error);
+  };
+  const markMessagesRead = async (clientId) => {
+    setData(d => ({
+      ...d,
+      messages: { ...d.messages, [clientId]: (d.messages[clientId] || []).map(m => ({ ...m, read: true })) }
+    }));
+    const { error } = await supabase.from('messages').update({ read: true })
+      .eq('athlete_id', clientId).eq('from_role', 'athlete').eq('read', false);
+    if (error) console.error('Errore aggiornamento messaggi:', error);
+  };
 
   // ---- Check-in mutators ----
   const addCheckIn = (clientId, ci) => setData(d => {
@@ -826,7 +860,6 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             messages={data.messages[currentClient.id] || []}
             onBack={() => setView({ name: 'messagesInbox' })}
             onSend={(text) => sendMessage(currentClient.id, text, 'coach')}
-            onSimulateClient={(text) => sendMessage(currentClient.id, text, 'client')}
             onMarkRead={() => markMessagesRead(currentClient.id)}
           />
         )}
@@ -914,7 +947,7 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
   const unreadMessages = useMemo(() => {
     let count = 0;
     Object.values(messages || {}).forEach(list => {
-      count += (list || []).filter(m => m.from === 'client' && !m.read).length;
+      count += (list || []).filter(m => m.from === 'athlete' && !m.read).length;
     });
     return count;
   }, [messages]);
@@ -4104,7 +4137,7 @@ function MessagesInbox({ clients, messages, onBack, onOpenChat }) {
           {sortedClients.map(c => {
             const list = messages[c.id] || [];
             const last = list[list.length - 1];
-            const unread = list.filter(m => m.from === 'client' && !m.read).length;
+            const unread = list.filter(m => m.from === 'athlete' && !m.read).length;
             return (
               <button
                 key={c.id}
@@ -4142,7 +4175,7 @@ function MessagesInbox({ clients, messages, onBack, onOpenChat }) {
 }
 
 // ---------- CHAT VIEW ----------
-function ChatView({ client, messages, onBack, onSend, onSimulateClient, onMarkRead }) {
+function ChatView({ client, messages, onBack, onSend, onMarkRead }) {
   const [draft, setDraft] = useState('');
   useEffect(() => { onMarkRead(); }, []);
 
@@ -4150,11 +4183,6 @@ function ChatView({ client, messages, onBack, onSend, onSimulateClient, onMarkRe
     if (!draft.trim()) return;
     onSend(draft.trim());
     setDraft('');
-  };
-
-  const simulateClientReply = () => {
-    const text = prompt('Simula messaggio dal cliente:');
-    if (text && text.trim()) onSimulateClient(text.trim());
   };
 
   return (
@@ -4170,9 +4198,6 @@ function ChatView({ client, messages, onBack, onSend, onSimulateClient, onMarkRe
           <div className="font-bold text-white">{client.name} {client.surname}</div>
           {client.clientCode && <div className="text-[10px] text-zinc-500">ID: {client.clientCode}</div>}
         </div>
-        <button onClick={simulateClientReply} className="text-[10px] text-zinc-500 px-2 py-1 rounded border border-zinc-800 hover:text-red-400" title="Simula messaggio cliente">
-          demo
-        </button>
       </div>
 
       <div className="space-y-2 mb-4 min-h-[300px]">
