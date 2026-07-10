@@ -1501,8 +1501,8 @@ function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
   const plateauAlert = (() => {
     if (!fase || fase === 'mantenimento' || measurements.length < 2) return null;
     const sorted = [...measurements].sort((a, b) => new Date(a.date || a.created_at) - new Date(b.date || b.created_at));
-    const primo = parseFloat(sorted[0].weight);
-    const ultimo = parseFloat(sorted[sorted.length - 1].weight);
+    const primo = parseFloat(sorted[0].body?.weight);
+    const ultimo = parseFloat(sorted[sorted.length - 1].body?.weight);
     if (!primo || !ultimo) return null;
     const diff = ultimo - primo;
     let problema = null;
@@ -2517,9 +2517,9 @@ function TemplateLibrary({ templates, onUse, onBack, onDelete }) {
 }
 // ---------- WORKOUT VIEW ----------
 function WorkoutView({ workout, sessions, onEdit, onBack, onStart, onDeleteSession }) {
-  if (!workout) return <div className="text-zinc-400">Scheda non trovata</div>;
   const [showHistory, setShowHistory] = useState(false);
   const [shareMenu, setShareMenu] = useState(false);
+  if (!workout) return <div className="text-zinc-400">Scheda non trovata</div>;
   const exp = getExpiration(workout);
 
   const exportPDF = () => {
