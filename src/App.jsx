@@ -214,6 +214,15 @@ const mapSupabaseMessage = (row) => ({
   time: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
   read: row.read,
 });
+const mapSupabaseCheckIn = (row) => ({
+  id: row.id,
+  date: row.date,
+  mood: row.mood,
+  energy: row.energy,
+  soreness: row.soreness,
+  sleep: row.sleep,
+  notes: row.notes || '',
+});
 // ---------- DESIGN TOKENS (inline so this artifact is self-contained) ----------
 const styles = {
   fontHeading: "'Bebas Neue', sans-serif",
@@ -272,14 +281,14 @@ useEffect(() => {
           id: a.id,
           name: a.name || '',
           surname: a.surname || '',
-          clientCode: '',
-          dob: a.dob || '',
+          clientCode: a.client_code || '',
+          dob: a.birth_date || '',
           gender: a.gender || '',
           phone: a.phone || '',
           notes: a.notes || '',
           tipo: a.tipo || 'online',
         fase: a.fase || 'bulk',
-        checkInEnabled: false,
+        checkInEnabled: a.check_in_enabled || false,
         createdAt: new Date(a.created_at || Date.now()).getTime(),
         fromSupabase: true,
       }));
@@ -340,6 +349,27 @@ useEffect(() => {
     return () => { supabase.removeChannel(channel); };
   }, []);
 
+  // ---- Check-in settimanali degli atleti (Supabase, realtime, sola lettura per il coach) ----
+  useEffect(() => {
+    const loadCheckIns = async () => {
+      const { data: rows, error } = await supabase.from('check_ins').select('*').order('date', { ascending: true });
+      if (error) { console.error('Errore caricamento check-in:', error); return; }
+      const grouped = {};
+      (rows || []).forEach(row => {
+        if (!grouped[row.athlete_id]) grouped[row.athlete_id] = [];
+        grouped[row.athlete_id].push(mapSupabaseCheckIn(row));
+      });
+      setData(d => ({ ...d, checkIns: grouped }));
+    };
+    loadCheckIns();
+
+    const channel = supabase
+      .channel('realtime-checkins')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'check_ins' }, loadCheckIns)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, []);
+
   useEffect(() => {
   if (view.name !== 'client' || !view.clientId) return;
     }, []);
@@ -363,9 +393,9 @@ useEffect(() => {
           if (!athletes) return;
           const mapped = athletes.map(a => ({
             id: a.id, name: a.name || '', surname: a.surname || '',
-            clientCode: '', dob: a.dob || '', gender: a.gender || '',
+            clientCode: a.client_code || '', dob: a.birth_date || '', gender: a.gender || '',
             phone: a.phone || '', notes: a.notes || '',
-            tipo: a.tipo || 'online', fase: a.fase || 'bulk', checkInEnabled: false,
+            tipo: a.tipo || 'online', fase: a.fase || 'bulk', checkInEnabled: a.check_in_enabled || false,
             createdAt: new Date(a.created_at || Date.now()).getTime(),
             fromSupabase: true,
           }));
@@ -705,12 +735,6 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     if (error) console.error('Errore aggiornamento messaggi:', error);
   };
 
-  // ---- Check-in mutators ----
-  const addCheckIn = (clientId, ci) => setData(d => {
-    const list = d.checkIns[clientId] || [];
-    return { ...d, checkIns: { ...d.checkIns, [clientId]: [...list, { ...ci, id: uid() }] } };
-  });
-
   // ----- routing -----
   const currentClient = view.clientId ? data.clients.find(c => c.id === view.clientId) : null;
 
@@ -806,7 +830,10 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             onSave={async (c) => {
               updateClient(currentClient.id, c);
               if (currentClient.fromSupabase) {
-                await supabase.from('profiles').update({ fase: c.fase }).eq('id', currentClient.id);
+                await supabase.from('profiles').update({
+                  fase: c.fase, tipo: c.tipo, notes: c.notes || null,
+                  client_code: c.clientCode || null, check_in_enabled: !!c.checkInEnabled,
+                }).eq('id', currentClient.id);
               }
               setView({ name: 'client', clientId: currentClient.id });
             }}
@@ -868,7 +895,6 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             clients={data.clients}
             checkIns={data.checkIns}
             onBack={() => setView({ name: 'home' })}
-            onAddDemo={(clientId, ci) => addCheckIn(clientId, ci)}
           />
         )}
         {view.name === 'newMeasurement' && currentClient && (
@@ -4244,7 +4270,7 @@ function ChatView({ client, messages, onBack, onSend, onMarkRead }) {
 }
 
 // ---------- CHECK-INS INBOX ----------
-function CheckInsInbox({ clients, checkIns, onBack, onAddDemo }) {
+function CheckInsInbox({ clients, checkIns, onBack }) {
   const allCheckIns = useMemo(() => {
     const result = [];
     Object.entries(checkIns).forEach(([clientId, list]) => {
@@ -4256,19 +4282,6 @@ function CheckInsInbox({ clients, checkIns, onBack, onAddDemo }) {
   }, [clients, checkIns]);
 
   const opted = clients.filter(c => c.checkInEnabled);
-
-  const generateDemo = () => {
-    if (opted.length === 0) return alert('Nessun cliente ha attivato il check-in settimanale');
-    const c = opted[Math.floor(Math.random() * opted.length)];
-    onAddDemo(c.id, {
-      date: new Date().toISOString(),
-      mood: ['good', 'great', 'neutral', 'bad'][Math.floor(Math.random() * 4)],
-      energy: Math.floor(Math.random() * 5) + 5,
-      soreness: Math.floor(Math.random() * 5) + 3,
-      sleep: Math.floor(Math.random() * 5) + 5,
-      notes: ['Settimana intensa, mi sento bene.', 'Un po affaticato alla schiena.', 'Tutto ok, energia alta!', 'Pochissimo sonno, lavoro stressante.'][Math.floor(Math.random() * 4)],
-    });
-  };
 
   const moodLabel = { great: 'Ottimo', good: 'Bene', neutral: 'Cosi cosi', bad: 'Male' };
   const moodColor = { great: 'text-emerald-400', good: 'text-sky-400', neutral: 'text-amber-400', bad: 'text-red-400' };
@@ -4289,9 +4302,6 @@ function CheckInsInbox({ clients, checkIns, onBack, onAddDemo }) {
           <Heart className="w-6 h-6 text-sky-400" />
           <h1 style={{ fontFamily: styles.fontHeading, fontSize: '32px', lineHeight: 1 }} className="text-white">Check-in settimanali</h1>
         </div>
-        <button onClick={generateDemo} className="text-[10px] text-zinc-400 px-2 py-1 rounded border border-zinc-800 hover:text-red-400">
-          demo
-        </button>
       </div>
 
       <div className="bg-zinc-900/80 border border-zinc-800 rounded-xl p-4 mb-4">

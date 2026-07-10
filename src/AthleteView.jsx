@@ -865,6 +865,155 @@ function AthleteChat({ athleteId, onClose }) {
   );
 }
 
+// ---------- CHECK-IN SETTIMANALE ----------
+const CHECKIN_MOODS = [
+  { id: 'great', label: 'Ottimo', emoji: '😄' },
+  { id: 'good', label: 'Bene', emoji: '🙂' },
+  { id: 'neutral', label: 'Così così', emoji: '😐' },
+  { id: 'bad', label: 'Male', emoji: '😞' },
+];
+
+function AthleteCheckIn({ athleteId, onClose }) {
+  const [history, setHistory] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [mood, setMood] = useState(null);
+  const [energy, setEnergy] = useState(7);
+  const [soreness, setSoreness] = useState(7);
+  const [sleep, setSleep] = useState(7);
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    const { data, error } = await supabase
+      .from('check_ins')
+      .select('*')
+      .eq('athlete_id', athleteId)
+      .order('date', { ascending: false })
+      .limit(5);
+    if (error) console.error('Errore caricamento check-in:', error);
+    setHistory(data || []);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    if (!athleteId) { setLoading(false); return; }
+    load();
+  }, [athleteId]);
+
+  const weekKey = (d) => {
+    const date = new Date(d);
+    const day = (date.getUTCDay() + 6) % 7;
+    const monday = new Date(date);
+    monday.setUTCDate(date.getUTCDate() - day);
+    return monday.toISOString().slice(0, 10);
+  };
+  const thisWeek = weekKey(new Date());
+  const alreadyThisWeek = history.some(h => weekKey(h.date) === thisWeek);
+
+  const submit = async () => {
+    if (!mood || saving) return;
+    setSaving(true);
+    const { error } = await supabase.from('check_ins').insert({
+      athlete_id: athleteId, date: new Date().toISOString(),
+      mood, energy, soreness, sleep, notes: notes.trim() || null,
+    });
+    if (error) {
+      console.error('Errore invio check-in:', error);
+    } else {
+      setSaved(true);
+      setMood(null); setNotes(''); setEnergy(7); setSoreness(7); setSleep(7);
+      load();
+    }
+    setSaving(false);
+  };
+
+  const slider = (label, value, setValue) => (
+    <div style={{ marginBottom: '16px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+        <span style={{ fontSize: '12px', color: '#a1a1aa', fontWeight: 600 }}>{label}</span>
+        <span style={{ fontSize: '13px', fontWeight: 'bold' }}>{value}/10</span>
+      </div>
+      <input type="range" min="1" max="10" value={value} onChange={e => setValue(Number(e.target.value))}
+        style={{ width: '100%', accentColor: '#ef4444' }} />
+    </div>
+  );
+
+  const moodLabel = { great: 'Ottimo', good: 'Bene', neutral: 'Così così', bad: 'Male' };
+  const moodEmoji = { great: '😄', good: '🙂', neutral: '😐', bad: '😞' };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: '#09090b', color: 'white', fontFamily: 'Manrope, sans-serif', zIndex: 50, overflowY: 'auto', paddingBottom: '40px' }}>
+      <div style={{ padding: '20px' }}>
+        <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#a1a1aa', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', marginBottom: '16px', padding: 0 }}>← Indietro</button>
+        <h1 style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '36px', lineHeight: 1, margin: '0 0 4px' }}>CHECK-IN</h1>
+        <p style={{ fontSize: '12px', color: '#71717a', margin: '0 0 20px' }}>Come stai andando questa settimana?</p>
+
+        {alreadyThisWeek && !saved && (
+          <div style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: '12px', padding: '12px 14px', marginBottom: '16px', fontSize: '12px', color: '#86efac' }}>
+            ✓ Hai già inviato un check-in questa settimana. Puoi comunque inviarne un altro se vuoi aggiornare il coach.
+          </div>
+        )}
+        {saved && (
+          <div style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: '12px', padding: '12px 14px', marginBottom: '16px', fontSize: '13px', color: '#86efac', fontWeight: 600 }}>
+            ✓ Check-in inviato al tuo coach!
+          </div>
+        )}
+
+        <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '18px', marginBottom: '20px' }}>
+          <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#71717a', fontWeight: 'bold', marginBottom: '10px' }}>Come ti senti?</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '18px' }}>
+            {CHECKIN_MOODS.map(m => (
+              <button key={m.id} onClick={() => setMood(m.id)}
+                style={{ padding: '12px', borderRadius: '10px', border: mood === m.id ? '2px solid #ef4444' : '1px solid #27272a', background: mood === m.id ? 'rgba(239,68,68,0.1)' : '#09090b', color: 'white', cursor: 'pointer', fontSize: '13px', fontWeight: 600, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+                <span style={{ fontSize: '22px' }}>{m.emoji}</span>{m.label}
+              </button>
+            ))}
+          </div>
+
+          {slider('Energia', energy, setEnergy)}
+          {slider('Recupero / indolenzimento', soreness, setSoreness)}
+          {slider('Qualità del sonno', sleep, setSleep)}
+
+          <textarea
+            value={notes}
+            onChange={e => setNotes(e.target.value)}
+            placeholder="Note per il coach (opzionale)..."
+            rows={3}
+            style={{ width: '100%', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '10px', padding: '10px 12px', color: 'white', fontSize: '13px', outline: 'none', boxSizing: 'border-box', resize: 'none', marginBottom: '14px', fontFamily: 'inherit' }}
+          />
+
+          <button onClick={submit} disabled={!mood || saving}
+            style={{ width: '100%', padding: '14px', borderRadius: '12px', border: 'none', background: '#ef4444', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: (!mood || saving) ? 'default' : 'pointer', opacity: (!mood || saving) ? 0.5 : 1 }}>
+            {saving ? 'Invio...' : 'Invia check-in'}
+          </button>
+        </div>
+
+        <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#71717a', fontWeight: 'bold', marginBottom: '10px' }}>I tuoi ultimi check-in</div>
+        {loading ? (
+          <div style={{ textAlign: 'center', color: '#71717a', fontSize: '13px', padding: '20px' }}>Caricamento...</div>
+        ) : history.length === 0 ? (
+          <div style={{ textAlign: 'center', color: '#71717a', fontSize: '13px', padding: '20px', border: '1px dashed #27272a', borderRadius: '12px' }}>Nessun check-in inviato ancora</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {history.map(h => (
+              <div key={h.id} style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '12px', padding: '12px 14px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <span style={{ fontSize: '12px', color: '#a1a1aa' }}>{new Date(h.date).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' })}</span>
+                  <span style={{ fontSize: '13px', fontWeight: 600 }}>{moodEmoji[h.mood] || ''} {moodLabel[h.mood] || h.mood}</span>
+                </div>
+                <div style={{ fontSize: '11px', color: '#71717a' }}>Energia {h.energy}/10 · Recupero {h.soreness}/10 · Sonno {h.sleep}/10</div>
+                {h.notes && <div style={{ fontSize: '12px', color: '#d4d4d8', fontStyle: 'italic', marginTop: '6px' }}>"{h.notes}"</div>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ---------- MAIN ATHLETE VIEW ----------
 export default function AthleteView() {
   const { profile, session } = useContext(UserContext);
@@ -946,7 +1095,7 @@ const sections = [
     { svg: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="10" width="4" height="4" rx="1"/><rect x="19" y="10" width="4" height="4" rx="1"/><rect x="5" y="8" width="3" height="8" rx="1"/><rect x="16" y="8" width="3" height="8" rx="1"/><line x1="8" y1="12" x2="16" y2="12"/></svg>, title: 'I MIEI ALLENAMENTI', description: 'Le tue schede personalizzate', color: '#ef4444', coming: false, key: 'workouts' },
     { svg: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2" strokeLinecap="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>, title: 'LA MIA DIETA', description: 'Conta calorie e macro', color: '#22c55e', coming: false, key: 'diet' },
     { svg: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>, title: 'I MIEI PROGRESSI', description: 'Misurazioni e foto', color: '#3b82f6', coming: false, key: 'progress' },
-    { svg: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2" strokeLinecap="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>, title: 'CHECK-IN', description: 'Come stai oggi?', color: '#f59e0b', coming: true },
+    { svg: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2" strokeLinecap="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>, title: 'CHECK-IN', description: 'Come stai oggi?', color: '#f59e0b', coming: false, key: 'checkin' },
     { svg: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" strokeWidth="2" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>, title: 'MESSAGGI COACH', description: 'Scrivi al tuo coach', color: '#8b5cf6', coming: false, key: 'messages' },
   ];
   
@@ -963,6 +1112,9 @@ const sections = [
       )}
       {openSection === 'messages' && (
         <AthleteChat athleteId={athleteId} onClose={() => setOpenSection(null)} />
+      )}
+      {openSection === 'checkin' && (
+        <AthleteCheckIn athleteId={athleteId} onClose={() => setOpenSection(null)} />
       )}
 
       {/* HEADER con logo */}
@@ -1020,8 +1172,8 @@ const sections = [
         </div>
 
         <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-          <div style={{ flex: 1, background: '#141416', border: '1px solid #1f1f1f', borderRadius: '12px', padding: '12px', display: 'flex', alignItems: 'center', gap: '8px', opacity: 0.5 }}>
-            {sections[3].svg}<span style={{ fontSize: '11px', color: '#52525b', fontWeight: 600 }}>Check-in</span>
+          <div onClick={() => setOpenSection('checkin')} style={{ flex: 1, background: '#18181b', border: '1px solid #27272a', borderRadius: '12px', padding: '12px', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+            {sections[3].svg}<span style={{ fontSize: '11px', color: '#d4d4d8', fontWeight: 600 }}>Check-in</span>
           </div>
           <div onClick={() => setOpenSection('messages')} style={{ position: 'relative', flex: 1, background: '#18181b', border: '1px solid #27272a', borderRadius: '12px', padding: '12px', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
             {sections[4].svg}<span style={{ fontSize: '11px', color: '#d4d4d8', fontWeight: 600 }}>Messaggi</span>
