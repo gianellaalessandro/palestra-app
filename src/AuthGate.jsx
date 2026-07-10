@@ -102,14 +102,14 @@ export default function AuthGate({ children }) {
         <button
           onClick={() => setShowSettings(true)}
           title="Impostazioni"
-          style={{ ...btnStyle, bottom: '70px', right: '16px', background: '#3f3f46' }}
+          style={{ ...btnStyle, bottom: '164px', right: '16px', background: '#3f3f46' }}
         >⚙</button>
       )}
 
       <button
         onClick={signOut}
         title="Esci"
-        style={{ ...btnStyle, bottom: '16px', right: '16px', background: '#ef4444' }}
+        style={{ ...btnStyle, bottom: '110px', right: '16px', background: '#ef4444' }}
       >⎋</button>
 
       {showSettings && (
