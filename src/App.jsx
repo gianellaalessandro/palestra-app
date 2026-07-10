@@ -185,6 +185,28 @@ const mapSupabaseWorkout = (row) => ({
   expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : null,
   updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : Date.now(),
 });
+const mapSupabaseFood = (row) => ({
+  id: row.id,
+  name: row.name,
+  brand: row.brand || undefined,
+  cat: row.category || 'food',
+  kcal: row.kcal,
+  p: row.protein,
+  c: row.carbs,
+  f: row.fats,
+  serv: row.serving_size,
+  unit: row.unit,
+  custom: true,
+});
+const mapSupabaseExercise = (row) => ({
+  id: row.id,
+  name: row.name,
+  muscle: row.muscle_group,
+  equipment: row.equipment || '',
+  videoUrl: row.video_url || '',
+  technique: row.notes || '',
+  custom: true,
+});
 // ---------- DESIGN TOKENS (inline so this artifact is self-contained) ----------
 const styles = {
   fontHeading: "'Bebas Neue', sans-serif",
@@ -267,7 +289,29 @@ useEffect(() => {
   };
   fetchAthletes();
 }, []);
-  
+
+  // ---- Libreria alimenti/esercizi personalizzati del coach (Supabase) ----
+  useEffect(() => {
+    const loadCustomLibrary = async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return;
+        const { data: foodRows, error: foodErr } = await supabase.from('foods').select('*').eq('coach_id', user.id);
+        if (foodErr) console.error('Errore caricamento alimenti:', foodErr);
+        const { data: exRows, error: exErr } = await supabase.from('exercise_library').select('*').eq('coach_id', user.id);
+        if (exErr) console.error('Errore caricamento esercizi:', exErr);
+        setData(d => ({
+          ...d,
+          foods: [...FOODS_SEED, ...(foodRows || []).map(mapSupabaseFood)],
+          exerciseLibrary: [...EXERCISES_SEED, ...(exRows || []).map(mapSupabaseExercise)],
+        }));
+      } catch (err) {
+        console.error('Errore libreria Supabase:', err);
+      }
+    };
+    loadCustomLibrary();
+  }, []);
+
   useEffect(() => {
   if (view.name !== 'client' || !view.clientId) return;
     }, []);
@@ -524,9 +568,44 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
  
 
   // ---- Nutrition mutators ----
-  const addFood = (f) => setData(d => ({ ...d, foods: [...d.foods, { ...f, id: uid(), custom: true }] }));
-  const updateFood = (id, patch) => setData(d => ({ ...d, foods: d.foods.map(f => f.id === id ? { ...f, ...patch } : f) }));
-  const deleteFood = (id) => setData(d => ({ ...d, foods: d.foods.filter(f => f.id !== id) }));
+  const addFood = async (f) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const { data: row, error } = await supabase.from('foods').insert({
+      coach_id: user.id, name: f.name, brand: f.brand || null, category: f.cat,
+      serving_size: f.serv, unit: f.unit, kcal: f.kcal, protein: f.p, carbs: f.c, fats: f.f, custom: true,
+    }).select().single();
+    if (error) { console.error('Errore salvataggio alimento:', error); return; }
+    setData(d => ({ ...d, foods: [...d.foods, mapSupabaseFood(row)] }));
+  };
+  const updateFood = async (id, patch) => {
+    const existing = data.foods.find(f => f.id === id);
+    if (!existing?.custom) {
+      setData(d => ({ ...d, foods: d.foods.map(f => f.id === id ? { ...f, ...patch } : f) }));
+      return;
+    }
+    const payload = {};
+    if ('name' in patch) payload.name = patch.name;
+    if ('brand' in patch) payload.brand = patch.brand || null;
+    if ('cat' in patch) payload.category = patch.cat;
+    if ('serv' in patch) payload.serving_size = patch.serv;
+    if ('unit' in patch) payload.unit = patch.unit;
+    if ('kcal' in patch) payload.kcal = patch.kcal;
+    if ('p' in patch) payload.protein = patch.p;
+    if ('c' in patch) payload.carbs = patch.c;
+    if ('f' in patch) payload.fats = patch.f;
+    const { error } = await supabase.from('foods').update(payload).eq('id', id);
+    if (error) { console.error('Errore aggiornamento alimento:', error); return; }
+    setData(d => ({ ...d, foods: d.foods.map(f => f.id === id ? { ...f, ...patch } : f) }));
+  };
+  const deleteFood = async (id) => {
+    const existing = data.foods.find(f => f.id === id);
+    if (existing?.custom) {
+      const { error } = await supabase.from('foods').delete().eq('id', id);
+      if (error) { console.error('Errore eliminazione alimento:', error); return; }
+    }
+    setData(d => ({ ...d, foods: d.foods.filter(f => f.id !== id) }));
+  };
   const addLogEntry = (clientId, date, entry) => setData(d => {
     const byClient = d.nutritionLog[clientId] || {};
     const dayList = byClient[date] || [];
@@ -546,9 +625,40 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
   }));
 
   // ---- Exercise library mutators ----
-  const addLibraryExercise = (e) => setData(d => ({ ...d, exerciseLibrary: [...d.exerciseLibrary, { ...e, id: uid(), custom: true }] }));
-  const updateLibraryExercise = (id, patch) => setData(d => ({ ...d, exerciseLibrary: d.exerciseLibrary.map(e => e.id === id ? { ...e, ...patch } : e) }));
-  const deleteLibraryExercise = (id) => setData(d => ({ ...d, exerciseLibrary: d.exerciseLibrary.filter(e => e.id !== id) }));
+  const addLibraryExercise = async (e) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const { data: row, error } = await supabase.from('exercise_library').insert({
+      coach_id: user.id, name: e.name, muscle_group: e.muscle, equipment: e.equipment || null,
+      video_url: e.videoUrl || null, notes: e.technique || null, custom: true,
+    }).select().single();
+    if (error) { console.error('Errore salvataggio esercizio:', error); return; }
+    setData(d => ({ ...d, exerciseLibrary: [...d.exerciseLibrary, mapSupabaseExercise(row)] }));
+  };
+  const updateLibraryExercise = async (id, patch) => {
+    const existing = data.exerciseLibrary.find(e => e.id === id);
+    if (!existing?.custom) {
+      setData(d => ({ ...d, exerciseLibrary: d.exerciseLibrary.map(e => e.id === id ? { ...e, ...patch } : e) }));
+      return;
+    }
+    const payload = {};
+    if ('name' in patch) payload.name = patch.name;
+    if ('muscle' in patch) payload.muscle_group = patch.muscle;
+    if ('equipment' in patch) payload.equipment = patch.equipment || null;
+    if ('videoUrl' in patch) payload.video_url = patch.videoUrl || null;
+    if ('technique' in patch) payload.notes = patch.technique || null;
+    const { error } = await supabase.from('exercise_library').update(payload).eq('id', id);
+    if (error) { console.error('Errore aggiornamento esercizio:', error); return; }
+    setData(d => ({ ...d, exerciseLibrary: d.exerciseLibrary.map(e => e.id === id ? { ...e, ...patch } : e) }));
+  };
+  const deleteLibraryExercise = async (id) => {
+    const existing = data.exerciseLibrary.find(e => e.id === id);
+    if (existing?.custom) {
+      const { error } = await supabase.from('exercise_library').delete().eq('id', id);
+      if (error) { console.error('Errore eliminazione esercizio:', error); return; }
+    }
+    setData(d => ({ ...d, exerciseLibrary: d.exerciseLibrary.filter(e => e.id !== id) }));
+  };
 
   // ---- Messages mutators ----
   const sendMessage = (clientId, text, from = 'coach') => setData(d => {
