@@ -3,7 +3,7 @@ import {
   Users, Plus, ArrowLeft, Trash2, Edit3, Save, X, Activity,
   Ruler, Dumbbell, Calendar, TrendingUp, TrendingDown, Play, Video, ChevronRight,
   User, Search, BarChart3, Clock, Repeat, Layers, FileText,
-  Utensils, Pill, Target, Coffee, Sun, Moon, Cookie, Settings, ChevronLeft,   
+  Utensils, Pill, Target, Settings, ChevronLeft,
   MessageCircle, Check, Heart, Send, Bell, Smile, Frown, Meh
 } from 'lucide-react';
  import { LineChart, Line, BarChart, Bar as RechartsBar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
@@ -223,6 +223,9 @@ const mapSupabaseCheckIn = (row) => ({
   sleep: row.sleep,
   notes: row.notes || '',
 });
+const mapSupabaseTargets = (row) => row ? ({
+  kcal: row.kcal, p: row.protein, c: row.carbs, f: row.fats,
+}) : null;
 // ---------- DESIGN TOKENS (inline so this artifact is self-contained) ----------
 const styles = {
   fontHeading: "'Bebas Neue', sans-serif",
@@ -437,6 +440,9 @@ useEffect(() => {
       });
       setData(d => ({ ...d, sessions: { ...d.sessions, [clientId]: grouped } }));
     }
+
+    const { data: trow } = await supabase.from('nutrition_targets').select('*').eq('athlete_id', clientId).maybeSingle();
+    setData(d => ({ ...d, nutritionTargets: { ...d.nutritionTargets, [clientId]: mapSupabaseTargets(trow) } }));
   };
   load();
 
@@ -461,12 +467,17 @@ useEffect(() => {
       setData(d => ({ ...d, sessions: { ...d.sessions, [clientId]: grouped } }));
     }
   };
+  const reloadTargets = async () => {
+    const { data: trow } = await supabase.from('nutrition_targets').select('*').eq('athlete_id', clientId).maybeSingle();
+    setData(d => ({ ...d, nutritionTargets: { ...d.nutritionTargets, [clientId]: mapSupabaseTargets(trow) } }));
+  };
 
   const channel = supabase
     .channel(`realtime-client-${clientId}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'measurements', filter: `athlete_id=eq.${clientId}` }, reloadMeasurements)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'workouts', filter: `athlete_id=eq.${clientId}` }, reloadWorkouts)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'workout_sessions', filter: `athlete_id=eq.${clientId}` }, reloadSessions)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'nutrition_targets', filter: `athlete_id=eq.${clientId}` }, reloadTargets)
     .subscribe();
 
   return () => { supabase.removeChannel(channel); };
@@ -664,23 +675,14 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     }
     setData(d => ({ ...d, foods: d.foods.filter(f => f.id !== id) }));
   };
-  const addLogEntry = (clientId, date, entry) => setData(d => {
-    const byClient = d.nutritionLog[clientId] || {};
-    const dayList = byClient[date] || [];
-    return {
-      ...d,
-      nutritionLog: { ...d.nutritionLog, [clientId]: { ...byClient, [date]: [...dayList, { ...entry, id: uid() }] } }
-    };
-  });
-  const deleteLogEntry = (clientId, date, entryId) => setData(d => {
-    const byClient = d.nutritionLog[clientId] || {};
-    const dayList = (byClient[date] || []).filter(e => e.id !== entryId);
-    return { ...d, nutritionLog: { ...d.nutritionLog, [clientId]: { ...byClient, [date]: dayList } } };
-  });
-  const setTargets = (clientId, targets) => setData(d => ({
-    ...d,
-    nutritionTargets: { ...d.nutritionTargets, [clientId]: targets }
-  }));
+  const setTargets = async (clientId, targets) => {
+    setData(d => ({ ...d, nutritionTargets: { ...d.nutritionTargets, [clientId]: targets } }));
+    const { error } = await supabase.from('nutrition_targets').upsert({
+      athlete_id: clientId, kcal: targets.kcal || null, protein: targets.p || null,
+      carbs: targets.c || null, fats: targets.f || null, updated_at: new Date().toISOString(),
+    });
+    if (error) console.error('Errore salvataggio obiettivi:', error);
+  };
 
   // ---- Exercise library mutators ----
   const addLibraryExercise = async (e) => {
@@ -846,9 +848,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             measurements={data.measurements[currentClient.id] || []}
             workouts={data.workouts[currentClient.id] || []}
             sessions={data.sessions[currentClient.id] || {}}
-            nutritionLog={data.nutritionLog[currentClient.id] || {}}
             nutritionTargets={data.nutritionTargets[currentClient.id]}
-            foods={data.foods}
             onEdit={() => setView({ name: 'editClient', clientId: currentClient.id })}
             onDelete={() => { if (confirm(`Eliminare ${currentClient.name}?`)) { deleteClient(currentClient.id); setView({ name: 'home' }); } }}
             onNewMeasurement={() => setView({ name: 'newMeasurement', clientId: currentClient.id })}
@@ -858,8 +858,6 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             onOpenWorkout={(wid) => setView({ name: 'viewWorkout', clientId: currentClient.id, workoutId: wid })}
             onEditWorkout={(wid) => setView({ name: 'editWorkout', clientId: currentClient.id, workoutId: wid })}
             onDeleteWorkout={(wid) => { if (confirm('Eliminare scheda?')) deleteWorkout(currentClient.id, wid); }}
-            onAddLogEntry={(date, entry) => addLogEntry(currentClient.id, date, entry)}
-            onDeleteLogEntry={(date, eid) => deleteLogEntry(currentClient.id, date, eid)}
             onSetTargets={(t) => setTargets(currentClient.id, t)}
             onManageFoods={() => setView({ name: 'foods', clientId: currentClient.id })}
           />
@@ -1501,7 +1499,7 @@ function Field({ label, value, onChange, type = 'text', placeholder, textarea, s
 }
 
 // ---------- CLIENT VIEW (with tabs) ----------
-function ClientView({ client, measurements, workouts, sessions, nutritionLog, nutritionTargets, foods, onEdit, onDelete, onNewMeasurement, onDeleteMeasurement, onEditMeasurement, onNewWorkout, onOpenWorkout, onEditWorkout, onDeleteWorkout, onAddLogEntry, onDeleteLogEntry, onSetTargets, onManageFoods }) {
+function ClientView({ client, measurements, workouts, sessions, nutritionTargets, onEdit, onDelete, onNewMeasurement, onDeleteMeasurement, onEditMeasurement, onNewWorkout, onOpenWorkout, onEditWorkout, onDeleteWorkout, onSetTargets, onManageFoods }) {
   const [tab, setTab] = useState('overview');
   const sortedMeas = useMemo(() => [...measurements].sort((a, b) => new Date(a.date) - new Date(b.date)), [measurements]);
   const latest = sortedMeas[sortedMeas.length - 1];
@@ -1566,11 +1564,8 @@ function ClientView({ client, measurements, workouts, sessions, nutritionLog, nu
       )}
       {tab === 'nutrition' && (
         <NutritionTab
-          log={nutritionLog}
+          clientId={client.id}
           targets={nutritionTargets}
-          foods={foods}
-          onAddEntry={onAddLogEntry}
-          onDeleteEntry={onDeleteLogEntry}
           onSetTargets={onSetTargets}
           onManageFoods={onManageFoods}
         />
@@ -3178,33 +3173,43 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
 }
 
 // ---------- NUTRITION TAB ----------
-const MEALS = [
-  { id: 'breakfast', label: 'Colazione', icon: Coffee },
-  { id: 'lunch', label: 'Pranzo', icon: Sun },
-  { id: 'snack', label: 'Spuntino', icon: Cookie },
-  { id: 'dinner', label: 'Cena', icon: Moon },
-];
-
 function todayStr() {
   return new Date().toISOString().slice(0, 10);
 }
 
-function NutritionTab({ log, targets, foods, onAddEntry, onDeleteEntry, onSetTargets, onManageFoods }) {
+function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
   const [period, setPeriod] = useState('day'); // day | week | month
   const [date, setDate] = useState(todayStr());
-  const [picker, setPicker] = useState(null);
   const [targetsEditor, setTargetsEditor] = useState(false);
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-  const dayEntries = log[date] || [];
-  const totals = dayEntries.reduce((acc, e) => {
-    const factor = e.amount / e.foodSnapshot.serv;
-    return {
-      kcal: acc.kcal + e.foodSnapshot.kcal * factor,
-      p: acc.p + e.foodSnapshot.p * factor,
-      c: acc.c + e.foodSnapshot.c * factor,
-      f: acc.f + e.foodSnapshot.f * factor,
+  useEffect(() => {
+    const loadLog = async () => {
+      setLoading(true);
+      const since = new Date();
+      since.setDate(since.getDate() - 30);
+      const { data, error } = await supabase.from('food_log').select('*')
+        .eq('user_id', clientId)
+        .gte('log_date', since.toISOString().slice(0, 10))
+        .order('created_at', { ascending: true });
+      if (error) console.error('Errore caricamento diario alimentare:', error);
+      setRows(data || []);
+      setLoading(false);
     };
-  }, { kcal: 0, p: 0, c: 0, f: 0 });
+    loadLog();
+
+    const channel = supabase
+      .channel(`realtime-nutrition-${clientId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'food_log', filter: `user_id=eq.${clientId}` }, loadLog)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [clientId]);
+
+  const dayEntries = rows.filter(r => r.log_date === date);
+  const totals = dayEntries.reduce((acc, e) => ({
+    kcal: acc.kcal + Number(e.kcal), p: acc.p + Number(e.protein), c: acc.c + Number(e.carbs), f: acc.f + Number(e.fat),
+  }), { kcal: 0, p: 0, c: 0, f: 0 });
 
   const shiftDate = (days) => {
     const d = new Date(date);
@@ -3235,26 +3240,17 @@ function NutritionTab({ log, targets, foods, onAddEntry, onDeleteEntry, onSetTar
 
       {period === 'day' && (
         <DayView
-          date={date} shiftDate={shiftDate} log={log} totals={totals} t={t}
-          dayEntries={dayEntries} setPicker={setPicker}
-          setTargetsEditor={setTargetsEditor} onDeleteEntry={onDeleteEntry}
+          date={date} shiftDate={shiftDate} totals={totals} t={t}
+          dayEntries={dayEntries} loading={loading}
+          setTargetsEditor={setTargetsEditor}
         />
       )}
-      {period === 'week' && <PeriodReport log={log} targets={t} days={7} title="Ultimi 7 giorni" />}
-      {period === 'month' && <PeriodReport log={log} targets={t} days={30} title="Ultimi 30 giorni" />}
+      {period === 'week' && <PeriodReport rows={rows} targets={t} days={7} title="Ultimi 7 giorni" />}
+      {period === 'month' && <PeriodReport rows={rows} targets={t} days={30} title="Ultimi 30 giorni" />}
 
       <button onClick={onManageFoods} className="w-full py-3 rounded-xl border border-zinc-800 text-zinc-300 text-sm flex items-center justify-center gap-2">
         <Settings className="w-4 h-4 text-red-500" /> Gestisci libreria alimenti e integratori
       </button>
-
-      {picker && (
-        <FoodPicker
-          foods={foods}
-          mealType={picker}
-          onPick={(entry) => { onAddEntry(date, entry); setPicker(null); }}
-          onClose={() => setPicker(null)}
-        />
-      )}
 
       {targetsEditor && (
         <TargetsEditor
@@ -3268,7 +3264,7 @@ function NutritionTab({ log, targets, foods, onAddEntry, onDeleteEntry, onSetTar
 }
 
 // ---------- DAY VIEW (extracted from old NutritionTab) ----------
-function DayView({ date, shiftDate, log, totals, t, dayEntries, setPicker, setTargetsEditor, onDeleteEntry }) {
+function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEditor }) {
   return (
     <>
       {/* Date navigator */}
@@ -3305,54 +3301,34 @@ function DayView({ date, shiftDate, log, totals, t, dayEntries, setPicker, setTa
         </div>
       </div>
 
-      {/* Meals */}
-      {MEALS.map(meal => {
-        const items = dayEntries.filter(e => e.mealType === meal.id);
-        const mealKcal = items.reduce((a, e) => a + e.foodSnapshot.kcal * e.amount / e.foodSnapshot.serv, 0);
-        const Icon = meal.icon;
-        return (
-          <div key={meal.id} className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-800">
-              <div className="flex items-center gap-2">
-                <Icon className="w-4 h-4 text-red-500" />
-                <span className="font-semibold text-sm">{meal.label}</span>
-                {mealKcal > 0 && <span className="text-xs text-zinc-500">· {Math.round(mealKcal)} kcal</span>}
+      {/* Alimenti registrati dall'atleta */}
+      <div className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-zinc-800 text-xs uppercase tracking-wider text-zinc-400 font-bold">
+          Alimenti registrati {dayEntries.length > 0 && `(${dayEntries.length})`}
+        </div>
+        {loading ? (
+          <div className="px-4 py-6 text-center text-xs text-zinc-500">Caricamento...</div>
+        ) : dayEntries.length === 0 ? (
+          <div className="px-4 py-6 text-center text-xs text-zinc-600 italic">Nessun alimento registrato in questo giorno</div>
+        ) : (
+          <div className="divide-y divide-zinc-800">
+            {dayEntries.map(e => (
+              <div key={e.id} className="px-4 py-2.5">
+                <div className="text-sm truncate">{e.food_name}</div>
+                <div className="text-[10px] text-zinc-500">
+                  {Math.round(e.kcal)} kcal · P {Number(e.protein).toFixed(1)} · C {Number(e.carbs).toFixed(1)} · G {Number(e.fat).toFixed(1)}
+                </div>
               </div>
-              <button onClick={() => setPicker(meal.id)} className="p-1.5 rounded-lg bg-red-500 text-white">
-                <Plus className="w-3.5 h-3.5" strokeWidth={3} />
-              </button>
-            </div>
-            {items.length === 0 ? (
-              <div className="px-4 py-3 text-xs text-zinc-600 italic">Nessun alimento</div>
-            ) : (
-              <div className="divide-y divide-zinc-800">
-                {items.map(e => {
-                  const factor = e.amount / e.foodSnapshot.serv;
-                  return (
-                    <div key={e.id} className="px-4 py-2.5 flex items-center gap-2">
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm truncate">{e.foodSnapshot.name}</div>
-                        <div className="text-[10px] text-zinc-500">
-                          {e.amount}{e.foodSnapshot.unit} · {Math.round(e.foodSnapshot.kcal * factor)} kcal · P {(e.foodSnapshot.p * factor).toFixed(1)} · C {(e.foodSnapshot.c * factor).toFixed(1)} · G {(e.foodSnapshot.f * factor).toFixed(1)}
-                        </div>
-                      </div>
-                      <button onClick={() => onDeleteEntry(date, e.id)} className="p-1 text-zinc-500 hover:text-red-400">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            ))}
           </div>
-        );
-      })}
+        )}
+      </div>
     </>
   );
 }
 
 // ---------- PERIOD REPORT (week / month) ----------
-function PeriodReport({ log, targets, days, title }) {
+function PeriodReport({ rows, targets, days, title }) {
   const data = useMemo(() => {
     const result = [];
     const now = new Date();
@@ -3361,16 +3337,10 @@ function PeriodReport({ log, targets, days, title }) {
       const d = new Date(now);
       d.setDate(d.getDate() - i);
       const key = d.toISOString().slice(0, 10);
-      const entries = log[key] || [];
-      const totals = entries.reduce((acc, e) => {
-        const factor = e.amount / e.foodSnapshot.serv;
-        return {
-          kcal: acc.kcal + e.foodSnapshot.kcal * factor,
-          p: acc.p + e.foodSnapshot.p * factor,
-          c: acc.c + e.foodSnapshot.c * factor,
-          f: acc.f + e.foodSnapshot.f * factor,
-        };
-      }, { kcal: 0, p: 0, c: 0, f: 0 });
+      const entries = rows.filter(r => r.log_date === key);
+      const totals = entries.reduce((acc, e) => ({
+        kcal: acc.kcal + Number(e.kcal), p: acc.p + Number(e.protein), c: acc.c + Number(e.carbs), f: acc.f + Number(e.fat),
+      }), { kcal: 0, p: 0, c: 0, f: 0 });
       result.push({
         date: key,
         short: d.toLocaleDateString('it-IT', days <= 7 ? { weekday: 'short' } : { day: '2-digit', month: '2-digit' }),
@@ -3382,7 +3352,7 @@ function PeriodReport({ log, targets, days, title }) {
       });
     }
     return result;
-  }, [log, days]);
+  }, [rows, days]);
 
   const daysWithData = data.filter(d => d.hasData);
   const avg = daysWithData.length > 0 ? {
@@ -3562,128 +3532,6 @@ function MacroBar({ label, value, target, color }) {
           <div className={`h-full ${color}`} style={{ width: `${pct}%` }} />
         </div>
       )}
-    </div>
-  );
-}
-
-// ---------- FOOD PICKER MODAL ----------
-function FoodPicker({ foods, mealType, onPick, onClose }) {
-  const [q, setQ] = useState('');
-  const [picked, setPicked] = useState(null);
-  const [amount, setAmount] = useState('');
-  const [filter, setFilter] = useState('all'); // all | food | supp
-
-  const filtered = useMemo(() => {
-    const query = q.toLowerCase().trim();
-    return foods
-      .filter(f => filter === 'all' || f.cat === filter)
-      .filter(f => !query || f.name.toLowerCase().includes(query) || (f.brand || '').toLowerCase().includes(query))
-      .slice(0, 50);
-  }, [foods, q, filter]);
-
-  const submit = () => {
-    if (!picked || !amount) return;
-    onPick({
-      mealType,
-      foodSnapshot: { name: picked.name, brand: picked.brand, kcal: picked.kcal, p: picked.p, c: picked.c, f: picked.f, serv: picked.serv, unit: picked.unit },
-      amount: parseFloat(amount),
-      time: new Date().toISOString(),
-    });
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-zinc-900 border border-zinc-800 rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col">
-        <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
-          <h3 className="font-bold">Aggiungi alimento</h3>
-          <button onClick={onClose} className="p-1 text-zinc-400"><X className="w-5 h-5" /></button>
-        </div>
-
-        {!picked ? (
-          <>
-            <div className="p-3 border-b border-zinc-800 space-y-2">
-              <div className="relative">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-                <input
-                  value={q}
-                  onChange={e => setQ(e.target.value)}
-                  placeholder="Cerca alimento o integratore..."
-                  autoFocus
-                  className="w-full bg-zinc-800 rounded-lg pl-10 pr-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-red-500"
-                />
-              </div>
-              <div className="flex gap-1">
-                {[
-                  { id: 'all', label: 'Tutti' },
-                  { id: 'food', label: 'Alimenti' },
-                  { id: 'supp', label: 'Integratori' },
-                ].map(o => (
-                  <button
-                    key={o.id}
-                    onClick={() => setFilter(o.id)}
-                    className={`flex-1 py-1.5 rounded text-xs font-semibold ${filter === o.id ? 'bg-red-500 text-white' : 'bg-zinc-800 text-zinc-400'}`}
-                  >{o.label}</button>
-                ))}
-              </div>
-            </div>
-            <div className="overflow-y-auto flex-1">
-              {filtered.length === 0 ? (
-                <div className="p-8 text-center text-zinc-500 text-sm">Nessun risultato</div>
-              ) : (
-                filtered.map(f => (
-                  <button
-                    key={f.id}
-                    onClick={() => { setPicked(f); setAmount(String(f.serv)); }}
-                    className="w-full text-left px-4 py-2.5 border-b border-zinc-800 hover:bg-zinc-800 flex items-center gap-2"
-                  >
-                    {f.cat === 'supp' ? <Pill className="w-3.5 h-3.5 text-red-500 shrink-0" /> : <Utensils className="w-3.5 h-3.5 text-zinc-500 shrink-0" />}
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm truncate">{f.name}</div>
-                      <div className="text-[10px] text-zinc-500">
-                        {f.brand && <span>{f.brand} · </span>}
-                        {f.kcal} kcal / {f.serv}{f.unit} · P{f.p} C{f.c} G{f.f}
-                      </div>
-                    </div>
-                  </button>
-                ))
-              )}
-            </div>
-          </>
-        ) : (
-          <div className="p-4 space-y-4">
-            <div className="bg-zinc-800 rounded-lg p-3">
-              <div className="font-semibold">{picked.name}</div>
-              {picked.brand && <div className="text-xs text-zinc-500">{picked.brand}</div>}
-              <div className="text-xs text-zinc-500 mt-1">
-                Per {picked.serv}{picked.unit}: {picked.kcal} kcal · P {picked.p}g · C {picked.c}g · G {picked.f}g
-              </div>
-            </div>
-            <div>
-              <label className="text-xs uppercase tracking-wider text-white font-semibold mb-1.5 block">Quantità ({picked.unit})</label>
-              <input
-                type="number"
-                inputMode="decimal"
-                value={amount}
-                onChange={e => setAmount(e.target.value)}
-                autoFocus
-                className="w-full bg-zinc-800 rounded-lg px-3 py-3 text-lg font-bold text-center focus:outline-none focus:ring-1 focus:ring-red-500"
-              />
-            </div>
-            {amount && (
-              <div className="text-center text-sm text-zinc-300">
-                = <span className="text-red-500 font-bold">{Math.round(picked.kcal * amount / picked.serv)}</span> kcal ·
-                P {(picked.p * amount / picked.serv).toFixed(1)}g ·
-                C {(picked.c * amount / picked.serv).toFixed(1)}g ·
-                G {(picked.f * amount / picked.serv).toFixed(1)}g
-              </div>
-            )}
-            <div className="flex gap-2">
-              <button onClick={() => setPicked(null)} className="flex-1 py-2.5 rounded-lg border border-zinc-700 text-sm">Indietro</button>
-              <button onClick={submit} disabled={!amount} className="flex-1 py-2.5 rounded-lg bg-red-500 text-white font-bold text-sm disabled:opacity-50">Aggiungi</button>
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

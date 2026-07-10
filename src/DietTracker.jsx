@@ -318,8 +318,14 @@ export default function DietTracker({ userId, onClose }) {
   const [showScanner, setShowScanner] = useState(false);
   const [onlineResults, setOnlineResults] = useState([]);
   const [searchingOnline, setSearchingOnline] = useState(false);
+  const [targets, setTargets] = useState(null);
 
   const date = todayStr();
+
+  useEffect(() => {
+    supabase.from('nutrition_targets').select('*').eq('athlete_id', userId).maybeSingle()
+      .then(({ data }) => setTargets(data || null));
+  }, [userId]);
 
   useEffect(() => {
   loadEntries();
@@ -436,9 +442,11 @@ const filtered = useMemo(() => {
     loadEntries();
   };
 
-  const macro = (label, val, color) => (
+  const macro = (label, val, color, target) => (
     <div style={{ flex: 1, textAlign: 'center' }}>
-      <div style={{ fontSize: '18px', fontWeight: 'bold', color }}>{Math.round(val)}<span style={{ fontSize: '11px', color: '#a1a1aa' }}>g</span></div>
+      <div style={{ fontSize: '18px', fontWeight: 'bold', color }}>
+        {Math.round(val)}<span style={{ fontSize: '11px', color: '#a1a1aa' }}>g{target ? `/${Math.round(target)}` : ''}</span>
+      </div>
       <div style={{ fontSize: '9px', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#71717a', marginTop: '2px' }}>{label}</div>
     </div>
   );
@@ -458,14 +466,19 @@ const filtered = useMemo(() => {
       <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
         <div style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.15) 0%, rgba(239,68,68,0.05) 100%)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '16px', padding: '20px', marginBottom: '20px' }}>
           <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#a1a1aa', marginBottom: '4px', textAlign: 'center' }}>Totale di oggi</div>
-          <div style={{ textAlign: 'center', marginBottom: '14px' }}>
+          <div style={{ textAlign: 'center', marginBottom: targets?.kcal ? '8px' : '14px' }}>
             <span style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '48px', lineHeight: 1, color: '#ef4444' }}>{Math.round(totals.kcal)}</span>
-            <span style={{ fontSize: '14px', color: '#a1a1aa', marginLeft: '6px' }}>kcal</span>
+            <span style={{ fontSize: '14px', color: '#a1a1aa', marginLeft: '6px' }}>kcal{targets?.kcal ? ` / ${targets.kcal}` : ''}</span>
           </div>
+          {targets?.kcal && (
+            <div style={{ height: '5px', background: 'rgba(255,255,255,0.1)', borderRadius: '999px', overflow: 'hidden', marginBottom: '14px' }}>
+              <div style={{ height: '100%', width: `${Math.min(100, (totals.kcal / targets.kcal) * 100)}%`, background: totals.kcal > targets.kcal ? '#f59e0b' : '#ef4444' }} />
+            </div>
+          )}
           <div style={{ display: 'flex', gap: '8px' }}>
-            {macro('Proteine', totals.p, '#ef4444')}
-            {macro('Carboidrati', totals.c, '#3b82f6')}
-            {macro('Grassi', totals.f, '#f59e0b')}
+            {macro('Proteine', totals.p, '#ef4444', targets?.protein)}
+            {macro('Carboidrati', totals.c, '#3b82f6', targets?.carbs)}
+            {macro('Grassi', totals.f, '#f59e0b', targets?.fats)}
           </div>
         </div>
 
