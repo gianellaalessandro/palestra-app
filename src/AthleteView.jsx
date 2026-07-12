@@ -1,4 +1,4 @@
-import React, { useContext, useState, useEffect, Suspense, lazy } from 'react';
+import React, { useContext, useState, useEffect, useMemo, Suspense, lazy } from 'react';
 import { UserContext } from './AuthGate.jsx';
 import { supabase } from './supabase.js';
 import { X, Plus, Save, Play } from 'lucide-react';
@@ -15,7 +15,91 @@ function formatDuration(sec) {
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
   if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`; 
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+// ---------- WORKOUT BLOCKS (stessa logica di App.jsx, duplicata per questo bundle separato) ----------
+function toExerciseEntry(ex) {
+  return {
+    id: ex.id || uid(),
+    name: ex.name || '',
+    libRef: ex.libRef || '',
+    sets: ex.sets || '',
+    reps: ex.reps || '',
+    weight: ex.weight || '',
+    rest: ex.rest || '',
+    rpe: ex.rpe || '',
+    rir: ex.rir || '',
+    tempo: ex.tempo || '',
+    velocity: ex.velocity || '',
+    toFailure: !!ex.toFailure,
+    notes: ex.notes || '',
+    videoUrl: ex.videoUrl || '',
+    image: ex.image || '',
+    muscle: ex.muscle || '',
+    musclesSecondary: ex.musclesSecondary || [],
+    intensityTechniques: ex.intensityTechniques || [],
+    categoria: ex.categoria || 'multiarticolare',
+    dropset: ex.dropset || null,
+    restPause: ex.restPause || null,
+    cluster: ex.cluster || null,
+    holdTime: ex.holdTime || '',
+  };
+}
+
+function normalizeToBlocks(exercises) {
+  const list = exercises || [];
+  if (list.length === 0) return [];
+  const first = list[0];
+  if (first && typeof first === 'object' && 'mode' in first && Array.isArray(first.exercises)) {
+    return list;
+  }
+  const blocks = [];
+  const consumed = new Set();
+  list.forEach((ex, i) => {
+    if (consumed.has(i)) return;
+    if (ex.supersetGroup) {
+      const partnerIdx = list.findIndex((e, j) => j !== i && e.supersetGroup === ex.supersetGroup);
+      if (partnerIdx !== -1) {
+        const partner = list[partnerIdx];
+        consumed.add(i);
+        consumed.add(partnerIdx);
+        const ordered = ex.supersetPair && !partner.supersetPair ? [partner, ex] : [ex, partner];
+        blocks.push({ id: `legacy-${ex.supersetGroup}`, mode: 'superset', config: {}, exercises: ordered.map(toExerciseEntry) });
+        return;
+      }
+      // supersetGroup orfano (nessun partner trovato): tratto come esercizio singolo classico.
+    }
+    blocks.push({ id: `legacy-${i}`, mode: 'classic', config: {}, exercises: [toExerciseEntry(ex)] });
+  });
+  return blocks;
+}
+
+function countExercises(exercises) {
+  return normalizeToBlocks(exercises).reduce((n, b) => n + (b.exercises?.length || 0), 0);
+}
+
+const WORKOUT_MODE_LABELS = {
+  classic: 'Serie e Ripetizioni', tempo: 'A Tempo', tabata: 'Tabata', emom: 'EMOM',
+  amrap: 'AMRAP', fortime: 'For Time', circuit: 'Circuito', superset: 'Superset',
+  triset: 'Triset', giant: 'Giant Set', dropset: 'Dropset', restpause: 'Rest Pause',
+  cluster: 'Cluster Set', pyramid: 'Piramidale', ladder: 'Ladder', isometric: 'Isometria', free: 'Allenamento Libero',
+};
+
+function describeBlockConfig(block) {
+  const c = block.config || {};
+  switch (block.mode) {
+    case 'tempo': return `${c.workSec || '?'}″ lavoro / ${c.restSec || '?'}″ recupero${c.rounds ? ` × ${c.rounds} giri` : ''}`;
+    case 'tabata': return `${c.workSec ?? 20}″/${c.restSec ?? 10}″ × ${c.rounds || 8} round × ${c.series || 1} serie`;
+    case 'emom': return `${c.totalMinutes || '?'} min · ${c.repsPerMinute || '?'} rip/min`;
+    case 'amrap': return `${c.durationSec ? Math.round(c.durationSec / 60) : '?'} min, giri illimitati`;
+    case 'fortime': return `${c.target ? c.target + ' · ' : ''}${c.rounds ? c.rounds + ' round' : ''}`.trim() || 'Nel minor tempo possibile';
+    case 'circuit': return `${c.rounds || '?'} giri · rec. esercizi ${c.restBetweenExercises || 0}s · rec. giri ${c.restBetweenRounds || 0}s`;
+    case 'superset': case 'triset': case 'giant': return `Recupero finale ${c.finalRest || 0}s`;
+    case 'pyramid': return c.style === 'desc' ? 'Decrescente' : c.style === 'double' ? 'Doppia piramide' : 'Crescente';
+    case 'ladder': return `${c.start || '?'} → ${c.end || '?'} (passo ${c.step || 1})`;
+    default: return '';
+  }
 }
 
 // ---------- GRAFICO DONUT ----------
@@ -302,8 +386,21 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
   const lastSession = previousSessions[previousSessions.length - 1];
   const { profile } = useContext(UserContext);
   const fase = profile?.fase || 'bulk';
+  // Flatten blocks (new format) into a linear exercise list, tagging each entry
+  // with its originating block so the UI can show a mode header when the block
+  // changes — the logging mechanics below stay exactly as before (Fase 1: no live timers).
+  const blocks = useMemo(() => normalizeToBlocks(workout.exercises), [workout.exercises]);
+  const flatExercises = useMemo(() => {
+    const flat = [];
+    blocks.forEach(block => {
+      (block.exercises || []).forEach((ex, idxInBlock) => {
+        flat.push({ ...ex, _block: block, _blockIsFirst: idxInBlock === 0 });
+      });
+    });
+    return flat;
+  }, [blocks]);
   const [logs, setLogs] = useState(() =>
-    (workout.exercises || []).map((ex, i) => {
+    flatExercises.map((ex, i) => {
       const setsCount = Math.max(1, parseInt(ex.sets) || 3);
       const prevEx = lastSession?.exerciseLogs?.[i];
       return {
@@ -424,8 +521,18 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {logs.map((ex, exIdx) => {
             const allDone = ex.sets.length > 0 && ex.sets.every(s => s.done);
+            const meta = flatExercises[exIdx];
+            const block = meta?._block;
+            const showBlockHeader = block && meta._blockIsFirst && block.mode !== 'classic';
             return (
-              <div key={exIdx} style={{ background: '#18181b', border: `1px solid ${allDone ? 'rgba(239,68,68,0.4)' : '#27272a'}`, borderRadius: '12px', padding: '12px' }}>
+              <React.Fragment key={exIdx}>
+              {showBlockHeader && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 2px' }}>
+                  <span style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: 'bold', color: '#ef4444' }}>{WORKOUT_MODE_LABELS[block.mode]}</span>
+                  {describeBlockConfig(block) && <span style={{ fontSize: '10px', color: '#71717a' }}>· {describeBlockConfig(block)}</span>}
+                </div>
+              )}
+              <div style={{ background: '#18181b', border: `1px solid ${allDone ? 'rgba(239,68,68,0.4)' : '#27272a'}`, borderRadius: '12px', padding: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '4px' }}>
                   <span style={{ color: '#ef4444', fontWeight: 'bold', fontSize: '12px' }}>#{exIdx + 1}</span>
                   <span style={{ fontWeight: 'bold', flex: 1 }}>{ex.name}</span>
@@ -438,7 +545,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                 {(() => {
                   const prevExLog = lastSession?.exerciseLogs?.[exIdx];
                   if (!prevExLog) return null;
-                  const categoria = workout.exercises[exIdx]?.categoria || 'multiarticolare';
+                  const categoria = flatExercises[exIdx]?.categoria || 'multiarticolare';
                   const storico = previousSessions.slice(-3).map(s => {
                     const e = s.exerciseLogs?.[exIdx];
                     return e?.sets?.length > 0 ? e.sets.every(x => x.done) : null;
@@ -505,6 +612,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                   </button>
                 </div>
               </div>
+              </React.Fragment>
             );
           })}
         </div>
@@ -628,6 +736,13 @@ function AthleteWorkouts({ athleteId, onClose }) {
 
   const fmtDate = (d) => { if (!d) return ''; try { return new Date(d).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' }); } catch { return d; } };
 
+  // Esercizi appiattiti per scheda (compatibile col vecchio formato piatto e col nuovo a blocchi)
+  const flatExercisesByWorkout = useMemo(() => {
+    const map = {};
+    workouts.forEach(w => { map[w.id] = normalizeToBlocks(w.exercises).flatMap(b => b.exercises || []); });
+    return map;
+  }, [workouts]);
+
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#09090b', color: 'white', fontFamily: 'Manrope, sans-serif', zIndex: 50, overflowY: 'auto', paddingBottom: '60px' }}>
       <div style={{ padding: '20px' }}>
@@ -715,6 +830,7 @@ function AthleteWorkouts({ athleteId, onClose }) {
             {workouts.map((w) => {
               const wSessions = sessions[w.id] || [];
               const lastSession = wSessions[wSessions.length - 1];
+              const wExercises = flatExercisesByWorkout[w.id] || [];
               return (
                 <div key={w.id} style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '16px' }}>
                  {/* Header scheda */}
@@ -737,7 +853,7 @@ function AthleteWorkouts({ athleteId, onClose }) {
                   {/* Info esercizi + sessioni */}
                   <div style={{ display: 'flex', gap: '16px', marginBottom: '14px' }}>
                     <div style={{ fontSize: '12px', color: '#71717a' }}>
-                      <span style={{ color: '#d4d4d8', fontWeight: 'bold' }}>{w.exercises?.length || 0}</span> esercizi
+                      <span style={{ color: '#d4d4d8', fontWeight: 'bold' }}>{wExercises.length}</span> esercizi
                     </div>
                     <div style={{ fontSize: '12px', color: '#71717a' }}>
                       <span style={{ color: '#d4d4d8', fontWeight: 'bold' }}>{wSessions.length}</span> sessioni
@@ -750,16 +866,16 @@ function AthleteWorkouts({ athleteId, onClose }) {
                   </div>
 
                   {/* Lista esercizi (preview) */}
-                  {w.exercises && w.exercises.length > 0 && (
+                  {wExercises.length > 0 && (
                     <div style={{ background: '#09090b', borderRadius: '10px', padding: '10px 12px', marginBottom: '14px' }}>
-                      {w.exercises.slice(0, 4).map((ex, i) => (
-                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 0', borderBottom: i < Math.min(w.exercises.length, 4) - 1 ? '1px solid #27272a' : 'none' }}>
+                      {wExercises.slice(0, 4).map((ex, i) => (
+                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 0', borderBottom: i < Math.min(wExercises.length, 4) - 1 ? '1px solid #27272a' : 'none' }}>
                           <span style={{ fontSize: '13px', color: '#d4d4d8' }}>{ex.name}</span>
                           <span style={{ fontSize: '12px', color: '#71717a' }}>{ex.sets}×{ex.reps}</span>
                         </div>
                       ))}
-                      {w.exercises.length > 4 && (
-                        <div style={{ fontSize: '11px', color: '#52525b', paddingTop: '6px', textAlign: 'center' }}>+{w.exercises.length - 4} altri esercizi</div>
+                      {wExercises.length > 4 && (
+                        <div style={{ fontSize: '11px', color: '#52525b', paddingTop: '6px', textAlign: 'center' }}>+{wExercises.length - 4} altri esercizi</div>
                       )}
                     </div>
                   )}
