@@ -1223,7 +1223,7 @@ const sections = [
       )}
       {openSection === 'diet' && (
         <Suspense fallback={<div style={{ minHeight: '100vh', background: '#09090b', color: '#a1a1aa', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px' }}>Caricamento...</div>}>
-          <DietTracker userId={session?.user?.id} onClose={() => setOpenSection(null)} />
+          <DietTracker userId={session?.user?.id} coachId={profile?.coach_id} onClose={() => setOpenSection(null)} />
         </Suspense>
       )}
       {openSection === 'progress' && (

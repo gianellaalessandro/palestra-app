@@ -581,7 +581,7 @@ function ScannerModal({ onResult, onClose }) {
     </div>
   );
 }
-export default function DietTracker({ userId, onClose }) {
+export default function DietTracker({ userId, coachId, onClose }) {
   const [entries, setEntries] = useState([]);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(null);
@@ -594,6 +594,7 @@ export default function DietTracker({ userId, onClose }) {
   const [onlineResults, setOnlineResults] = useState([]);
   const [searchingOnline, setSearchingOnline] = useState(false);
   const [targets, setTargets] = useState(null);
+  const [coachFoods, setCoachFoods] = useState([]);
 
   const date = todayStr();
 
@@ -601,6 +602,21 @@ export default function DietTracker({ userId, onClose }) {
     supabase.from('nutrition_targets').select('*').eq('athlete_id', userId).maybeSingle()
       .then(({ data }) => setTargets(data || null));
   }, [userId]);
+
+  useEffect(() => {
+    if (!coachId) { setCoachFoods([]); return; }
+    supabase.from('foods').select('*').eq('coach_id', coachId).then(({ data, error }) => {
+      if (error) { console.error('Errore caricamento alimenti del coach:', error); return; }
+      setCoachFoods((data || []).map(row => ({
+        n: row.name + (row.brand ? ` (${row.brand})` : ''),
+        kcal: Number(row.kcal) || 0,
+        p: Number(row.protein) || 0,
+        c: Number(row.carbs) || 0,
+        f: Number(row.fats) || 0,
+        fromCoach: true,
+      })));
+    });
+  }, [coachId]);
 
   useEffect(() => {
   loadEntries();
@@ -632,8 +648,10 @@ export default function DietTracker({ userId, onClose }) {
 const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    return FOODS.filter(food => food.n.toLowerCase().includes(q)).slice(0, 8);
-  }, [query]);
+    const coachMatches = coachFoods.filter(food => food.n.toLowerCase().includes(q));
+    const genericMatches = FOODS.filter(food => food.n.toLowerCase().includes(q));
+    return [...coachMatches, ...genericMatches].slice(0, 8);
+  }, [query, coachFoods]);
 
   useEffect(() => {
     const q = query.trim();
@@ -772,7 +790,7 @@ const filtered = useMemo(() => {
               <div style={{ marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 {combinedResults.map((food, i) => (
                   <button key={i} onClick={() => { setSelected(food); setGrams(''); }} style={{ textAlign: 'left', background: '#18181b', border: '1px solid #27272a', borderRadius: '10px', padding: '12px', color: 'white', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '14px' }}>{food.online ? '🌐 ' : ''}{food.n}</span>
+                    <span style={{ fontSize: '14px' }}>{food.fromCoach ? '⭐ ' : food.online ? '🌐 ' : ''}{food.n}</span>
                     <span style={{ fontSize: '11px', color: '#71717a' }}>{food.kcal} kcal/100g</span>
                   </button>
                 ))}
