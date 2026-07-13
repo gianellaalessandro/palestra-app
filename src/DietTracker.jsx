@@ -305,6 +305,62 @@ const FOODS = [
   { n: 'Poke bowl (salmone e riso)', kcal: 140, p: 8, c: 18, f: 4 },
   { n: 'Onion rings', kcal: 300, p: 4, c: 35, f: 16 },
   { n: 'Club sandwich', kcal: 240, p: 12, c: 22, f: 11 },
+
+  { n: 'Cavolo nero (kale)', kcal: 49, p: 4.3, c: 9, f: 0.9 },
+  { n: 'Cavolo rosso', kcal: 31, p: 1.4, c: 7.4, f: 0.2 },
+  { n: 'Bietole', kcal: 19, p: 1.8, c: 3.7, f: 0.2 },
+  { n: 'Germogli di soia', kcal: 30, p: 3, c: 5, f: 0.5 },
+  { n: 'Germogli misti', kcal: 25, p: 2.5, c: 4, f: 0.4 },
+  { n: 'Carciofi', kcal: 47, p: 3.3, c: 10, f: 0.2 },
+  { n: 'Rapa', kcal: 28, p: 0.9, c: 6.4, f: 0.1 },
+  { n: 'Rapanelli', kcal: 16, p: 0.7, c: 3.4, f: 0.1 },
+  { n: 'Cicoria', kcal: 23, p: 1.7, c: 4.7, f: 0.3 },
+  { n: 'Songino (valeriana)', kcal: 21, p: 2, c: 3.6, f: 0.4 },
+
+  { n: 'Grano saraceno (crudo)', kcal: 343, p: 13, c: 72, f: 3.4 },
+  { n: 'Amaranto (crudo)', kcal: 371, p: 14, c: 65, f: 7 },
+  { n: 'Miglio (crudo)', kcal: 378, p: 11, c: 73, f: 4.2 },
+
+  { n: 'Alga nori', kcal: 35, p: 5.8, c: 5.1, f: 0.3 },
+  { n: 'Alga wakame', kcal: 45, p: 3, c: 9, f: 0.6 },
+  { n: 'Semi di canapa', kcal: 553, p: 31, c: 8.7, f: 49 },
+  { n: 'Semi di sesamo', kcal: 573, p: 18, c: 23, f: 50 },
+  { n: 'Olio di semi di lino', kcal: 884, p: 0, c: 0, f: 100 },
+  { n: 'Olio di noci', kcal: 884, p: 0, c: 0, f: 100 },
+  { n: 'Curcuma in polvere', kcal: 354, p: 8, c: 65, f: 10 },
+  { n: 'Zenzero fresco', kcal: 80, p: 1.8, c: 18, f: 0.8 },
+
+  { n: 'Lenticchie rosse (cotte)', kcal: 100, p: 7.6, c: 17, f: 0.4 },
+  { n: 'Ceci neri (cotti)', kcal: 160, p: 9, c: 26, f: 2.5 },
+  { n: 'Fagioli borlotti (cotti)', kcal: 130, p: 8.7, c: 22, f: 0.5 },
+  { n: 'Fagioli cannellini (cotti)', kcal: 127, p: 9, c: 21, f: 0.4 },
+  { n: 'Fagioli azuki (cotti)', kcal: 128, p: 7.5, c: 25, f: 0.1 },
+  { n: 'Piselli spezzati (cotti)', kcal: 118, p: 8.3, c: 21, f: 0.4 },
+
+  { n: 'Yogurt greco 0% grassi', kcal: 59, p: 10, c: 3.6, f: 0.4 },
+  { n: 'Skyr', kcal: 63, p: 11, c: 4, f: 0.2 },
+  { n: 'Kefir di latte magro', kcal: 35, p: 3.3, c: 4, f: 0.5 },
+  { n: 'Kombucha', kcal: 30, p: 0, c: 7, f: 0 },
+  { n: 'Crauti', kcal: 19, p: 0.9, c: 4.3, f: 0.1 },
+  { n: 'Kimchi', kcal: 23, p: 1.1, c: 2.4, f: 0.5 },
+  { n: 'Miso', kcal: 199, p: 12, c: 26, f: 6 },
+  { n: 'Aceto di mele', kcal: 21, p: 0, c: 0.9, f: 0 },
+  { n: 'Tè verde (senza zucchero)', kcal: 1, p: 0, c: 0.3, f: 0 },
+  { n: 'Acqua di cocco', kcal: 19, p: 0.7, c: 3.7, f: 0.2 },
+
+  { n: 'Mirtilli rossi freschi (cranberry)', kcal: 46, p: 0.4, c: 12, f: 0.1 },
+  { n: 'Melograno (semi)', kcal: 83, p: 1.7, c: 19, f: 1.2 },
+  { n: 'Papaya', kcal: 43, p: 0.5, c: 11, f: 0.3 },
+
+  { n: 'Noci pecan', kcal: 691, p: 9, c: 14, f: 72 },
+  { n: 'Noci macadamia', kcal: 718, p: 7.9, c: 14, f: 76 },
+  { n: 'Noci del Brasile', kcal: 656, p: 14, c: 12, f: 66 },
+
+  { n: 'Bresaola di tacchino', kcal: 108, p: 24, c: 0, f: 1 },
+  { n: 'Uova di quaglia', kcal: 158, p: 13, c: 0.4, f: 11 },
+  { n: 'Latte di cocco', kcal: 230, p: 2.3, c: 5.5, f: 24 },
+  { n: 'Yogurt di soia', kcal: 43, p: 3.3, c: 3, f: 2 },
+  { n: 'Latte di riso', kcal: 47, p: 0.3, c: 9.2, f: 1 },
 ];
 
 function todayStr() {
