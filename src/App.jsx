@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
 import {
   Users, Plus, ArrowLeft, Trash2, Edit3, Save, X, Activity,
   Ruler, Dumbbell, Calendar, TrendingUp, TrendingDown, Play, Video, ChevronRight,
@@ -2994,6 +2994,227 @@ function formatDuration(sec) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+// ---------- TIMER LIVE (Fase 2): sequenza di fasi per modalità a tempo ----------
+const TIMER_ELIGIBLE_MODES = new Set(['tempo', 'tabata', 'emom', 'amrap', 'fortime', 'circuit']);
+
+function buildPhaseSequence(block) {
+  const c = block?.config || {};
+  const phases = [];
+  const pushRest = (seconds, label) => {
+    const s = Math.floor(Number(seconds)) || 0;
+    if (s > 0) phases.push({ type: 'countdown', seconds: s, label, kind: 'rest' });
+  };
+
+  if (block?.mode === 'tempo') {
+    const workSec = parseInt(c.workSec) || 40;
+    const restSec = parseInt(c.restSec) || 20;
+    const rounds = parseInt(c.rounds) || 0;
+    if (rounds > 0) {
+      for (let r = 1; r <= rounds; r++) {
+        phases.push({ type: 'countdown', seconds: workSec, label: `Lavoro · Giro ${r}/${rounds}`, kind: 'work' });
+        phases.push({ type: 'countdown', seconds: restSec, label: `Recupero · Giro ${r}/${rounds}`, kind: 'rest' });
+      }
+    } else {
+      phases.push({ type: 'countdown', seconds: workSec, label: 'Lavoro', kind: 'work' });
+      phases.push({ type: 'countdown', seconds: restSec, label: 'Recupero', kind: 'rest', repeatable: true });
+    }
+    return phases;
+  }
+
+  if (block?.mode === 'tabata') {
+    const workSec = parseInt(c.workSec) || 20;
+    const restSec = parseInt(c.restSec) || 10;
+    const rounds = Math.max(1, parseInt(c.rounds) || 8);
+    const series = Math.max(1, parseInt(c.series) || 1);
+    for (let s = 1; s <= series; s++) {
+      for (let r = 1; r <= rounds; r++) {
+        const suf = series > 1 ? `Serie ${s}/${series} · Round ${r}/${rounds}` : `Round ${r}/${rounds}`;
+        phases.push({ type: 'countdown', seconds: workSec, label: `Lavoro · ${suf}`, kind: 'work' });
+        phases.push({ type: 'countdown', seconds: restSec, label: `Recupero · ${suf}`, kind: 'rest' });
+      }
+    }
+    return phases;
+  }
+
+  if (block?.mode === 'emom') {
+    const total = Math.max(1, parseInt(c.totalMinutes) || 10);
+    for (let m = 1; m <= total; m++) {
+      phases.push({ type: 'countdown', seconds: 60, label: `Minuto ${m}/${total}`, kind: 'work' });
+    }
+    return phases;
+  }
+
+  if (block?.mode === 'amrap') {
+    phases.push({ type: 'countdown', seconds: parseInt(c.durationSec) || 600, label: 'AMRAP · giri illimitati', kind: 'work' });
+    return phases;
+  }
+
+  if (block?.mode === 'fortime') {
+    phases.push({ type: 'countup', label: c.target ? `For Time · ${c.target}` : 'For Time', kind: 'work' });
+    return phases;
+  }
+
+  if (block?.mode === 'circuit') {
+    const exs = block.exercises || [];
+    const rounds = Math.max(1, parseInt(c.rounds) || 3);
+    for (let r = 1; r <= rounds; r++) {
+      exs.forEach((ex, i) => {
+        phases.push({ type: 'manual', label: `${ex.name || 'Esercizio'} · Giro ${r}/${rounds}`, kind: 'work' });
+        if (i === exs.length - 1) {
+          if (r !== rounds) pushRest(c.restBetweenRounds, 'Recupero tra giri');
+        } else {
+          pushRest(c.restBetweenExercises, 'Recupero');
+        }
+      });
+    }
+    return phases;
+  }
+
+  return [];
+}
+
+function BlockTimer({ block }) {
+  const phases = useMemo(() => buildPhaseSequence(block), [block]);
+  const [status, setStatus] = useState('idle'); // idle | running | paused | done
+  const [phaseIndex, setPhaseIndex] = useState(0);
+  const [phaseStartAt, setPhaseStartAt] = useState(null);
+  const [pausedAt, setPausedAt] = useState(null);
+  const [pausedTotal, setPausedTotal] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  const wakeLockRef = useRef(null);
+
+  const playTone = (freq, dur = 0.25) => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.frequency.value = freq; gain.gain.value = 0.3;
+      osc.start(); osc.stop(ctx.currentTime + dur);
+    } catch (e) {}
+  };
+  const cueEnter = (p) => {
+    if (navigator.vibrate) navigator.vibrate(200);
+    playTone(p.kind === 'rest' ? 440 : 880, 0.25);
+  };
+  const cueComplete = () => {
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 400]);
+    playTone(660, 0.15);
+    setTimeout(() => playTone(990, 0.15), 160);
+  };
+
+  const releaseWakeLock = () => {
+    try { wakeLockRef.current?.release?.(); } catch (e) {}
+    wakeLockRef.current = null;
+  };
+  useEffect(() => {
+    let cancelled = false;
+    const requestWakeLock = async () => {
+      try {
+        if (!('wakeLock' in navigator)) return;
+        const lock = await navigator.wakeLock.request('screen');
+        if (cancelled) { lock.release().catch(() => {}); return; }
+        wakeLockRef.current = lock;
+      } catch (e) {}
+    };
+    if (status === 'running') requestWakeLock(); else releaseWakeLock();
+    return () => { cancelled = true; releaseWakeLock(); };
+  }, [status]);
+
+  useEffect(() => {
+    if (status !== 'running') return;
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, [status]);
+
+  const advanceTo = (nextIndex, currentPhases) => {
+    const seq = currentPhases || phases;
+    if (nextIndex >= seq.length) { setStatus('done'); cueComplete(); return; }
+    setPhaseIndex(nextIndex);
+    setPhaseStartAt(Date.now());
+    setPausedTotal(0);
+    cueEnter(seq[nextIndex]);
+  };
+
+  useEffect(() => {
+    if (status !== 'running' || !phases.length) return;
+    const phase = phases[phaseIndex];
+    if (phase.type !== 'countdown') return;
+    const remaining = phase.seconds - Math.floor((now - phaseStartAt - pausedTotal) / 1000);
+    if (remaining <= 0) {
+      if (phase.repeatable) advanceTo(0);
+      else advanceTo(phaseIndex + 1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [now, status]);
+
+  if (!phases.length) return null;
+  const phase = phases[phaseIndex];
+  const elapsedSec = phaseStartAt ? Math.floor((now - phaseStartAt - pausedTotal) / 1000) : 0;
+  const remaining = phase?.type === 'countdown' ? Math.max(0, phase.seconds - elapsedSec) : null;
+
+  const start = () => {
+    setPhaseIndex(0);
+    setPhaseStartAt(Date.now());
+    setPausedTotal(0);
+    setNow(Date.now());
+    setStatus('running');
+    cueEnter(phases[0]);
+  };
+  const pause = () => { setPausedAt(Date.now()); setStatus('paused'); };
+  const resume = () => { setPausedTotal(p => p + (Date.now() - pausedAt)); setStatus('running'); };
+  const manualNext = () => advanceTo(phaseIndex + 1);
+  const stopCountup = () => { setStatus('done'); cueComplete(); };
+
+  return (
+    <div className="bg-zinc-950 border border-red-500/30 rounded-xl p-3 -mb-2">
+      <div className="flex items-center gap-1.5 mb-2">
+        <span className="text-[10px] uppercase tracking-wider font-bold text-red-500">{WORKOUT_MODE_LABELS[block.mode]}</span>
+        {describeBlockConfig(block) && <span className="text-[10px] text-zinc-500">· {describeBlockConfig(block)}</span>}
+      </div>
+
+      {status === 'idle' && (
+        <button onClick={start} className="w-full py-2.5 rounded-lg bg-red-500 text-white text-sm font-bold flex items-center justify-center gap-1.5">
+          <Play className="w-3.5 h-3.5 fill-white" /> Avvia timer
+        </button>
+      )}
+
+      {(status === 'running' || status === 'paused') && (
+        <div>
+          <div className="text-center mb-2">
+            <div className={`text-[11px] uppercase tracking-wider font-bold mb-1 ${phase.kind === 'rest' ? 'text-sky-400' : 'text-red-500'}`}>{phase.label}</div>
+            <div style={{ fontFamily: styles.fontHeading, fontSize: '44px', lineHeight: 1 }} className="text-white tabular-nums">
+              {phase.type === 'countdown' ? formatDuration(remaining) : formatDuration(elapsedSec)}
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button onClick={status === 'running' ? pause : resume} className="flex-1 py-2 rounded-lg border border-zinc-700 text-xs font-semibold text-zinc-300">
+              {status === 'running' ? 'Pausa' : 'Riprendi'}
+            </button>
+            {phase.type === 'manual' && (
+              <button onClick={manualNext} className="flex-[2] py-2 rounded-lg bg-red-500 text-white text-xs font-bold">✓ Fatto — prossimo</button>
+            )}
+            {phase.type === 'countup' && (
+              <button onClick={stopCountup} className="flex-[2] py-2 rounded-lg bg-red-500 text-white text-xs font-bold">✓ Ho finito</button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {status === 'done' && (
+        <div className="text-center">
+          <div className="text-emerald-400 text-sm font-bold mb-2">✓ Timer completato</div>
+          <button onClick={start} className="w-full py-2 rounded-lg border border-zinc-700 text-xs font-semibold text-zinc-300 flex items-center justify-center gap-1.5">
+            ↻ Ricomincia
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- WORKOUT SESSION (training mode with timer) ----------
 function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
   // Build initial logs, pre-filling weight from last session
@@ -3177,7 +3398,10 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
           const showBlockHeader = block && meta._blockIsFirst && block.mode !== 'classic';
           return (
             <React.Fragment key={exIdx}>
-              {showBlockHeader && (
+              {showBlockHeader && TIMER_ELIGIBLE_MODES.has(block.mode) && (
+                <BlockTimer key={block.id} block={block} />
+              )}
+              {showBlockHeader && !TIMER_ELIGIBLE_MODES.has(block.mode) && (
                 <div className="flex items-center gap-1.5 px-0.5 -mb-2">
                   <span className="text-[10px] uppercase tracking-wider font-bold text-red-500">{WORKOUT_MODE_LABELS[block.mode]}</span>
                   {describeBlockConfig(block) && <span className="text-[10px] text-zinc-500">· {describeBlockConfig(block)}</span>}
