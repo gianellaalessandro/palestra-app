@@ -633,12 +633,65 @@ function fmtDate(s) {
   return `${d}/${m}/${y}`;
 }
 
-function ScannerModal({ onResult, onClose }) {
+// Chiave stabile per un alimento, usata sia per i preferiti (dedup su food_favorites) sia per
+// riconoscere se un risultato è già tra i preferiti dell'utente.
+function foodKey(food) {
+  if (food.fromCoach) return `coach:${food.id}`;
+  if (food.online) return `off:${food.code || food.n.toLowerCase()}`;
+  return `local:${food.n.toLowerCase()}`;
+}
+
+// Il nome salvato nel diario include " (NNg)" in coda quando l'alimento è stato aggiunto tramite
+// grammi (vedi addEntry): per riusarlo come voce "recente"/"più usata" va prima ripulito.
+function stripGramsSuffix(name) {
+  return (name || '').replace(/\s*\(\d+(\.\d+)?g\)\s*$/, '').trim();
+}
+
+// Punteggio di rilevanza per l'ordinamento di default della ricerca: nome esatto, poi "inizia
+// con", poi "una parola inizia con", poi sottostringa generica, poi tutto il resto (fuzzy match).
+function relevanceScore(q, name) {
+  const n = name.toLowerCase();
+  if (n === q) return 0;
+  if (n.startsWith(q)) return 1;
+  if (n.split(/[\s(),\/]+/).some(w => w.startsWith(q))) return 2;
+  if (n.includes(q)) return 3;
+  return 4;
+}
+
+// "Dati completi" solo se il set base (zuccheri/saturi/fibre/sale) è presente per intero: sugli
+// alimenti locali è sempre vero (li abbiamo compilati tutti), su quelli del coach o Open Food
+// Facts dipende da cosa è stato davvero fornito — non è mai un'etichetta finta.
+function hasCompleteData(food) {
+  return [food.sugars, food.sat, food.fiber, food.salt].every(v => v !== undefined && v !== null);
+}
+
+const RECENT_SEARCH_LIMIT = 8;
+function recentSearchKey(userId) { return `diet-recent-searches-${userId}`; }
+function loadRecentSearches(userId) {
+  try { return JSON.parse(localStorage.getItem(recentSearchKey(userId))) || []; } catch { return []; }
+}
+function saveRecentSearch(userId, term) {
+  const t = term.trim();
+  if (t.length < 3 || /^\d+$/.test(t)) return loadRecentSearches(userId);
+  try {
+    const existing = loadRecentSearches(userId).filter(s => s.toLowerCase() !== t.toLowerCase());
+    const updated = [t, ...existing].slice(0, RECENT_SEARCH_LIMIT);
+    localStorage.setItem(recentSearchKey(userId), JSON.stringify(updated));
+    return updated;
+  } catch { return loadRecentSearches(userId); }
+}
+
+function ScannerModal({ onResult, onClose, onContinuousAdd }) {
   const videoRef = useRef(null);
   const controlsRef = useRef(null);
   const [status, setStatus] = useState('start');
   const [manualCode, setManualCode] = useState('');
   const [showManual, setShowManual] = useState(false);
+  const [continuousMode, setContinuousMode] = useState(false);
+  const [toast, setToast] = useState(null);
+  const continuousModeRef = useRef(false);
+  const lastCodeRef = useRef({ code: null, time: 0 });
+  useEffect(() => { continuousModeRef.current = continuousMode; }, [continuousMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -652,9 +705,19 @@ function ScannerModal({ onResult, onClose }) {
           videoRef.current,
           (result, err) => {
             if (cancelled || !result) return;
+            const text = result.getText();
+            if (continuousModeRef.current) {
+              // Cooldown: mentre il codice resta inquadrato, zxing lo ridecodifica più volte al
+              // secondo — senza filtro aggiungeremmo lo stesso prodotto decine di volte.
+              const now = Date.now();
+              if (lastCodeRef.current.code === text && now - lastCodeRef.current.time < 4000) return;
+              lastCodeRef.current = { code: text, time: now };
+              lookupBarcodeContinuous(text);
+              return;
+            }
             cancelled = true;
             stopCamera();
-            lookupBarcode(result.getText());
+            lookupBarcode(text);
           }
         );
         if (cancelled) { controls.stop(); return; }
@@ -699,6 +762,25 @@ function ScannerModal({ onResult, onClose }) {
     }
   };
 
+  // Variante per la scansione continua: non ferma la fotocamera né chiude il modale, aggiunge
+  // il prodotto trovato a una coda e mostra una piccola conferma prima di riprendere a scansionare.
+  const lookupBarcodeContinuous = async (barcode) => {
+    try {
+      const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}`);
+      const data = await res.json();
+      const mapped = data.status === 1 ? mapOFFProduct(data.product) : null;
+      if (mapped) {
+        onContinuousAdd(mapped);
+        setToast({ ok: true, text: mapped.n });
+      } else {
+        setToast({ ok: false, text: 'Prodotto non trovato' });
+      }
+    } catch {
+      setToast({ ok: false, text: 'Errore di connessione' });
+    }
+    setTimeout(() => setToast(null), 2000);
+  };
+
   const handleManualLookup = async () => {
     const code = manualCode.trim().replace(/\D/g, '');
     if (code.length < 8) return;
@@ -729,13 +811,29 @@ function ScannerModal({ onResult, onClose }) {
     <div style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 20000, display: 'flex', flexDirection: 'column', fontFamily: 'Manrope, sans-serif' }}>
       <div style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: '12px', background: 'rgba(0,0,0,0.8)', borderBottom: '1px solid #27272a', flexShrink: 0 }}>
         <button onClick={() => { stopCamera(); onClose(); }} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '20px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
-        <div>
+        <div style={{ flex: 1 }}>
           <div style={{ color: 'white', fontWeight: 'bold', fontSize: '15px' }}>📷 Scansiona barcode</div>
-          <div style={{ color: '#a1a1aa', fontSize: '11px' }}>Inquadra il codice del prodotto</div>
+          <div style={{ color: '#a1a1aa', fontSize: '11px' }}>{continuousMode ? 'Scansione continua: scansiona più prodotti di fila' : 'Inquadra il codice del prodotto'}</div>
         </div>
+        {onContinuousAdd && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#a1a1aa', fontSize: '11px', cursor: 'pointer', flexShrink: 0 }}>
+            <input type="checkbox" checked={continuousMode} onChange={e => setContinuousMode(e.target.checked)} style={{ accentColor: '#ef4444' }} />
+            Continua
+          </label>
+        )}
       </div>
       <div style={{ flex: 1, position: 'relative', overflow: 'hidden', background: '#000' }}>
         <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        {toast && (
+          <div style={{ position: 'absolute', top: '16px', left: '16px', right: '16px', background: toast.ok ? 'rgba(22,163,74,0.92)' : 'rgba(239,68,68,0.92)', color: 'white', borderRadius: '10px', padding: '10px 14px', fontSize: '13px', fontWeight: 600, textAlign: 'center', zIndex: 5 }}>
+            {toast.ok ? `✓ Aggiunto: ${toast.text}` : toast.text}
+          </div>
+        )}
+        {continuousMode && status === 'scanning' && (
+          <button onClick={() => { stopCamera(); onClose(); }} style={{ position: 'absolute', bottom: '20px', left: '50%', transform: 'translateX(-50%)', padding: '12px 28px', background: '#ef4444', border: 'none', borderRadius: '999px', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: 'pointer', zIndex: 5 }}>
+            Fine scansione
+          </button>
+        )}
         {status === 'scanning' && (
           <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
             <div style={{ width: '260px', height: '160px', border: '3px solid #ef4444', borderRadius: '12px', boxShadow: '0 0 0 9999px rgba(0,0,0,0.5)' }} />
@@ -841,6 +939,32 @@ function NutritionTable({ food, portion }) {
   );
 }
 
+// Riga alimento riusata in ricerca, preferiti, "usati di recente" e "più usati": nome/marca,
+// badge qualità dati, stella preferiti, kcal/100g (o numero di utilizzi per "più usati").
+function FoodRow({ food, onSelect, onToggleFavorite, isFavorite, useCount }) {
+  const complete = hasCompleteData(food);
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <button onClick={() => onSelect(food)} style={{ flex: 1, textAlign: 'left', background: '#18181b', border: '1px solid #27272a', borderRadius: '10px', padding: '12px', color: 'white', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+        <span style={{ fontSize: '14px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {food.fromCoach ? '⭐ ' : food.online ? '🌐 ' : ''}{food.n}
+          {food.brand && <span style={{ color: '#71717a', fontWeight: 400 }}> — {food.brand}</span>}
+          <span style={{ marginLeft: '6px', fontSize: '9px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', color: complete ? '#4ade80' : '#fbbf24', background: complete ? 'rgba(74,222,128,0.12)' : 'rgba(251,191,36,0.12)', whiteSpace: 'nowrap' }}>
+            {complete ? 'Dati completi' : 'Dati parziali'}
+          </span>
+        </span>
+        <span style={{ fontSize: '11px', color: '#71717a', flexShrink: 0 }}>{useCount ? `×${useCount}` : `${Math.round(food.kcal)} kcal/100g`}</span>
+      </button>
+      {onToggleFavorite && (
+        <button onClick={() => onToggleFavorite(food)} title={isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+          style={{ flexShrink: 0, background: '#18181b', border: '1px solid #27272a', borderRadius: '10px', width: '40px', height: '40px', fontSize: '16px', cursor: 'pointer', color: isFavorite ? '#fbbf24' : '#52525b' }}>
+          {isFavorite ? '★' : '☆'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function DietTracker({ userId, coachId, onClose }) {
   const [entries, setEntries] = useState([]);
   const [query, setQuery] = useState('');
@@ -856,6 +980,15 @@ export default function DietTracker({ userId, coachId, onClose }) {
   const [targets, setTargets] = useState(null);
   const [coachFoods, setCoachFoods] = useState([]);
   const [activeCategory, setActiveCategory] = useState(null);
+  const [favorites, setFavorites] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [previousMealDate, setPreviousMealDate] = useState(null);
+  const [recentSearches, setRecentSearches] = useState(() => loadRecentSearches(userId));
+  const [sortMode, setSortMode] = useState('relevance');
+  const [scanQueue, setScanQueue] = useState([]);
+  const [offlinePage, setOfflinePage] = useState(1);
+  const [hasMoreOnline, setHasMoreOnline] = useState(false);
+  const [loadingMoreOnline, setLoadingMoreOnline] = useState(false);
 
   const date = todayStr();
 
@@ -863,6 +996,28 @@ export default function DietTracker({ userId, coachId, onClose }) {
     supabase.from('nutrition_targets').select('*').eq('athlete_id', userId).maybeSingle()
       .then(({ data }) => setTargets(data || null));
   }, [userId]);
+
+  const loadFavorites = () => {
+    supabase.from('food_favorites').select('*').eq('user_id', userId).order('created_at', { ascending: false })
+      .then(({ data, error }) => {
+        if (error) { console.error('Errore caricamento preferiti:', error); return; }
+        setFavorites((data || []).map(r => ({ ...r.food_snapshot, favKey: r.food_key })));
+      });
+  };
+  useEffect(loadFavorites, [userId]);
+
+  // Cronologia completa (non solo di oggi) usata per derivare "usati di recente" e "più usati".
+  const loadHistory = () => {
+    supabase.from('food_log').select('food_name,kcal,protein,carbs,fat,sugars,saturated_fat,fiber,salt,grams,created_at')
+      .eq('user_id', userId).order('created_at', { ascending: false }).limit(200)
+      .then(({ data, error }) => { if (!error) setHistory(data || []); });
+  };
+  useEffect(loadHistory, [userId]);
+
+  useEffect(() => {
+    supabase.from('food_log').select('log_date').eq('user_id', userId).lt('log_date', date).order('log_date', { ascending: false }).limit(1)
+      .then(({ data }) => setPreviousMealDate(data?.[0]?.log_date || null));
+  }, [userId, date]);
 
   useEffect(() => {
     if (!coachId) { setCoachFoods([]); return; }
@@ -875,6 +1030,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
         const factor = 100 / (Number(row.serving_size) || 100);
         const scale1 = (v) => v == null ? undefined : Math.round(Number(v) * factor * 10) / 10;
         return {
+          id: row.id,
           n: row.name + (row.brand ? ` (${row.brand})` : ''),
           cat: row.category || undefined,
           kcal: Math.round((Number(row.kcal) || 0) * factor),
@@ -919,12 +1075,61 @@ export default function DietTracker({ userId, coachId, onClose }) {
     sugars: a.sugars + Number(e.sugars || 0), sat: a.sat + Number(e.saturated_fat || 0), fiber: a.fiber + Number(e.fiber || 0), salt: a.salt + Number(e.salt || 0),
   }), { kcal: 0, p: 0, c: 0, f: 0, sugars: 0, sat: 0, fiber: 0, salt: 0 }), [entries]);
 
+  const favoriteKeys = useMemo(() => new Set(favorites.map(f => f.favKey)), [favorites]);
+
+  // Deriva "usati di recente" e "più usati" dalla cronologia food_log (tutte le date, non solo
+  // oggi): riconverte a valori per 100g usando i grammi salvati, saltando le voci "a mano" senza
+  // grammi (grams=0) perché per quelle non esiste una base per-100g su cui riscalare.
+  const recentFoods = useMemo(() => {
+    const seen = new Set();
+    const result = [];
+    for (const e of history) {
+      if (!e.grams || e.grams <= 0) continue;
+      const name = stripGramsSuffix(e.food_name);
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const factor = 100 / e.grams;
+      result.push({
+        n: name, kcal: Math.round(e.kcal * factor), p: Math.round(e.protein * factor * 10) / 10, c: Math.round(e.carbs * factor * 10) / 10, f: Math.round(e.fat * factor * 10) / 10,
+        sugars: e.sugars != null ? Math.round(e.sugars * factor * 10) / 10 : undefined,
+        sat: e.saturated_fat != null ? Math.round(e.saturated_fat * factor * 10) / 10 : undefined,
+        fiber: e.fiber != null ? Math.round(e.fiber * factor * 10) / 10 : undefined,
+        salt: e.salt != null ? Math.round(e.salt * factor * 100) / 100 : undefined,
+      });
+      if (result.length >= 8) break;
+    }
+    return result;
+  }, [history]);
+
+  const mostUsedFoods = useMemo(() => {
+    const counts = new Map();
+    for (const e of history) {
+      if (!e.grams || e.grams <= 0) continue;
+      const name = stripGramsSuffix(e.food_name);
+      const key = name.toLowerCase();
+      if (!counts.has(key)) counts.set(key, { count: 0, sample: e, name });
+      counts.get(key).count++;
+    }
+    return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 8).map(({ sample, name, count }) => {
+      const factor = 100 / sample.grams;
+      return {
+        n: name, kcal: Math.round(sample.kcal * factor), p: Math.round(sample.protein * factor * 10) / 10, c: Math.round(sample.carbs * factor * 10) / 10, f: Math.round(sample.fat * factor * 10) / 10,
+        sugars: sample.sugars != null ? Math.round(sample.sugars * factor * 10) / 10 : undefined,
+        sat: sample.saturated_fat != null ? Math.round(sample.saturated_fat * factor * 10) / 10 : undefined,
+        fiber: sample.fiber != null ? Math.round(sample.fiber * factor * 10) / 10 : undefined,
+        salt: sample.salt != null ? Math.round(sample.salt * factor * 100) / 100 : undefined,
+        useCount: count,
+      };
+    });
+  }, [history]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const byCategory = (food) => !activeCategory || food.cat === activeCategory;
     if (!q) {
       if (!activeCategory) return [];
-      return FOODS.filter(byCategory).slice(0, 8);
+      return FOODS.filter(byCategory).slice(0, 30);
     }
     const coachMatches = coachFoods.filter(food => byCategory(food) && food.n.toLowerCase().includes(q));
     let genericMatches = FOODS.filter(food => byCategory(food) && food.n.toLowerCase().includes(q));
@@ -932,11 +1137,15 @@ export default function DietTracker({ userId, coachId, onClose }) {
       // Ricerca tollerante a errori di battitura: entra in gioco solo se la sottostringa non trova nulla.
       genericMatches = FOODS.filter(food => byCategory(food) && fuzzyMatch(q, food.n));
     }
-    return [...coachMatches, ...genericMatches].slice(0, 8);
+    return [...coachMatches, ...genericMatches].slice(0, 6);
   }, [query, coachFoods, activeCategory]);
+
+  const OFF_PAGE_SIZE = 8;
 
   useEffect(() => {
     const q = query.trim();
+    setOfflinePage(1);
+    setHasMoreOnline(false);
     if (q.length < 3) { setOnlineResults([]); setSearchingOnline(false); return; }
     let cancelled = false;
     setSearchingOnline(true);
@@ -952,9 +1161,10 @@ export default function DietTracker({ userId, coachId, onClose }) {
             if (mapped) products = [mapped];
           }
         } else {
-          const res = await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=8&lc=it&fields=${OFF_FIELDS}`);
+          const res = await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=${OFF_PAGE_SIZE}&page=1&lc=it&fields=${OFF_FIELDS}`);
           const data = await res.json();
-          products = (data.products || []).map(mapOFFProduct).filter(Boolean).slice(0, 8 - filtered.length);
+          products = (data.products || []).map(mapOFFProduct).filter(Boolean);
+          if (!cancelled) setHasMoreOnline((data.count || 0) > OFF_PAGE_SIZE);
         }
         if (!cancelled) setOnlineResults(products);
       } catch {
@@ -964,13 +1174,50 @@ export default function DietTracker({ userId, coachId, onClose }) {
       }
     }, 450);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, filtered.length]);
+  }, [query]);
+
+  // Caricamento progressivo: la prima ricerca resta leggera/veloce (una sola pagina), altre
+  // pagine di risultati Open Food Facts si caricano solo su richiesta esplicita dell'utente.
+  const loadMoreOnline = async () => {
+    const q = query.trim();
+    if (!q || /^\d{8,14}$/.test(q)) return;
+    setLoadingMoreOnline(true);
+    try {
+      const nextPage = offlinePage + 1;
+      const res = await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=${OFF_PAGE_SIZE}&page=${nextPage}&lc=it&fields=${OFF_FIELDS}`);
+      const data = await res.json();
+      const newProducts = (data.products || []).map(mapOFFProduct).filter(Boolean);
+      setOnlineResults(prev => {
+        const seen = new Set(prev.map(f => f.n.toLowerCase() + '|' + (f.brand || '')));
+        const uniq = newProducts.filter(f => !seen.has(f.n.toLowerCase() + '|' + (f.brand || '')));
+        return [...prev, ...uniq];
+      });
+      setOfflinePage(nextPage);
+      setHasMoreOnline((data.count || 0) > nextPage * OFF_PAGE_SIZE);
+    } catch {
+      setHasMoreOnline(false);
+    } finally {
+      setLoadingMoreOnline(false);
+    }
+  };
 
   const combinedResults = useMemo(() => {
     const seen = new Set(filtered.map(f => f.n.toLowerCase()));
     const onlineDedup = onlineResults.filter(f => !seen.has(f.n.toLowerCase()));
-    return [...filtered, ...onlineDedup].slice(0, 8);
+    return [...filtered, ...onlineDedup];
   }, [filtered, onlineResults]);
+
+  // Ordinamento finale: rilevanza (default, solo con testo digitato), calorie o nome.
+  const sortedResults = useMemo(() => {
+    const arr = [...combinedResults];
+    if (sortMode === 'calories') arr.sort((a, b) => a.kcal - b.kcal);
+    else if (sortMode === 'name') arr.sort((a, b) => a.n.localeCompare(b.n, 'it'));
+    else {
+      const q = query.trim().toLowerCase();
+      if (q) arr.sort((a, b) => relevanceScore(q, a.n) - relevanceScore(q, b.n));
+    }
+    return arr;
+  }, [combinedResults, sortMode, query]);
 
   const preview = useMemo(() => {
     if (!selected || !grams) return null;
@@ -985,12 +1232,79 @@ export default function DietTracker({ userId, coachId, onClose }) {
     return result;
   }, [selected, grams]);
 
+  const selectFood = (food) => {
+    setSelected(food);
+    setGrams('');
+    const q = query.trim();
+    if (q.length >= 3) setRecentSearches(saveRecentSearch(userId, q));
+  };
+
   const handleScanResult = (food) => {
     setSelected(food);
     setGrams('100');
     setQuery(food.n);
     setShowCustom(false);
     setShowScanner(false);
+  };
+
+  const handleContinuousAdd = (food) => {
+    setScanQueue(q => [...q, { key: foodKey(food) + '-' + Date.now() + '-' + Math.random().toString(36).slice(2), food, grams: '100' }]);
+  };
+  const updateScanQueueGrams = (key, val) => setScanQueue(q => q.map(item => item.key === key ? { ...item, grams: val } : item));
+  const removeScanQueueItem = (key) => setScanQueue(q => q.filter(item => item.key !== key));
+
+  const addAllScanQueue = async () => {
+    const rows = scanQueue.map(({ food, grams: g }) => {
+      const gv = parseFloat(g) || 100;
+      const r = gv / 100;
+      const scaled = { kcal: Math.round(food.kcal * r), p: Math.round(food.p * r * 10) / 10, c: Math.round(food.c * r * 10) / 10, f: Math.round(food.f * r * 10) / 10 };
+      NUTRIENT_KEYS.forEach(k => {
+        const v = food[k];
+        scaled[k] = (v === undefined || v === null) ? undefined : Math.round(v * r * 100) / 100;
+      });
+      return {
+        user_id: userId, log_date: date, food_name: food.n + ` (${gv}g)`, grams: gv,
+        kcal: scaled.kcal, protein: scaled.p, carbs: scaled.c, fat: scaled.f,
+        sugars: scaled.sugars ?? null, saturated_fat: scaled.sat ?? null, fiber: scaled.fiber ?? null, salt: scaled.salt ?? null,
+      };
+    });
+    if (!rows.length) return;
+    setSaving(true);
+    const { error } = await supabase.from('food_log').insert(rows);
+    if (error) { console.error('Errore aggiunta prodotti scansionati:', error); alert('Errore durante il salvataggio, riprova.'); }
+    else setScanQueue([]);
+    setSaving(false);
+    loadEntries(); loadHistory();
+  };
+
+  const toggleFavorite = async (food) => {
+    const key = foodKey(food);
+    if (favoriteKeys.has(key)) {
+      await supabase.from('food_favorites').delete().eq('user_id', userId).eq('food_key', key);
+      setFavorites(favs => favs.filter(f => f.favKey !== key));
+    } else {
+      const snapshot = { n: food.n, cat: food.cat, brand: food.brand, code: food.code, kcal: food.kcal, p: food.p, c: food.c, sugars: food.sugars, f: food.f, sat: food.sat, fiber: food.fiber, salt: food.salt };
+      const { error } = await supabase.from('food_favorites').insert({ user_id: userId, food_key: key, food_snapshot: snapshot });
+      if (!error) setFavorites(favs => [{ ...snapshot, favKey: key }, ...favs]);
+    }
+  };
+
+  const copyPreviousMeal = async () => {
+    if (!previousMealDate) return;
+    setSaving(true);
+    try {
+      const { data: prevEntries, error: fetchError } = await supabase.from('food_log').select('*').eq('user_id', userId).eq('log_date', previousMealDate);
+      if (fetchError || !prevEntries?.length) { alert('Nessun pasto precedente da copiare.'); return; }
+      const rows = prevEntries.map(e => ({
+        user_id: userId, log_date: date, food_name: e.food_name, grams: e.grams, kcal: e.kcal, protein: e.protein, carbs: e.carbs, fat: e.fat,
+        sugars: e.sugars, saturated_fat: e.saturated_fat, fiber: e.fiber, salt: e.salt,
+      }));
+      const { error } = await supabase.from('food_log').insert(rows);
+      if (error) { alert('Errore durante la copia del pasto precedente.'); return; }
+      loadEntries(); loadHistory();
+    } finally {
+      setSaving(false);
+    }
   };
 
   const addEntry = async () => {
@@ -1002,7 +1316,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
       sugars: preview.sugars ?? null, saturated_fat: preview.sat ?? null, fiber: preview.fiber ?? null, salt: preview.salt ?? null,
     });
     setSelected(null); setGrams(''); setQuery(''); setSaving(false);
-    loadEntries();
+    loadEntries(); loadHistory();
   };
 
   const addCustom = async () => {
@@ -1017,12 +1331,12 @@ export default function DietTracker({ userId, coachId, onClose }) {
     });
     setCustom({ name: '', kcal: '', p: '', c: '', f: '' });
     setShowCustom(false); setSaving(false);
-    loadEntries();
+    loadEntries(); loadHistory();
   };
 
   const deleteEntry = async (id) => {
     await supabase.from('food_log').delete().eq('id', id);
-    loadEntries();
+    loadEntries(); loadHistory();
   };
 
   const macro = (label, val, color, target) => (
@@ -1038,7 +1352,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#09090b', color: 'white', zIndex: 10000, fontFamily: 'Manrope, sans-serif', display: 'flex', flexDirection: 'column' }}>
-      {showScanner && <ScannerModal onResult={handleScanResult} onClose={() => setShowScanner(false)} />}
+      {showScanner && <ScannerModal onResult={handleScanResult} onContinuousAdd={handleContinuousAdd} onClose={() => setShowScanner(false)} />}
       <div style={{ padding: '16px 20px', borderBottom: '1px solid #27272a', display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
         <button onClick={onClose} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '18px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
         <div style={{ flex: 1 }}>
@@ -1082,6 +1396,78 @@ export default function DietTracker({ userId, coachId, onClose }) {
               </button>
             </div>
             <div style={{ fontSize: '10px', color: '#52525b', marginBottom: '10px' }}>📷 Premi per scansionare il barcode di un prodotto, oppure digita il codice a barre nella ricerca</div>
+
+            {!selected && !query.trim() && !activeCategory && previousMealDate && (
+              <button onClick={copyPreviousMeal} disabled={saving} style={{ width: '100%', marginBottom: '12px', padding: '11px', background: 'rgba(59,130,246,0.12)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: '10px', color: '#93c5fd', fontSize: '13px', fontWeight: 600, cursor: 'pointer', opacity: saving ? 0.5 : 1 }}>
+                📋 Copia il pasto del {fmtDate(previousMealDate)}
+              </button>
+            )}
+
+            {!selected && !query.trim() && !activeCategory && scanQueue.length === 0 && favorites.length > 0 && (
+              <div style={{ marginBottom: '14px' }}>
+                <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.15em', color: '#71717a', marginBottom: '8px', fontWeight: 'bold' }}>⭐ Preferiti</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {favorites.slice(0, 5).map((food, i) => (
+                    <FoodRow key={food.favKey || i} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={true} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!selected && !query.trim() && !activeCategory && scanQueue.length === 0 && recentFoods.length > 0 && (
+              <div style={{ marginBottom: '14px' }}>
+                <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.15em', color: '#71717a', marginBottom: '8px', fontWeight: 'bold' }}>🕐 Usati di recente</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {recentFoods.slice(0, 5).map((food, i) => (
+                    <FoodRow key={i} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={favoriteKeys.has(foodKey(food))} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!selected && !query.trim() && !activeCategory && scanQueue.length === 0 && mostUsedFoods.length > 0 && (
+              <div style={{ marginBottom: '14px' }}>
+                <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.15em', color: '#71717a', marginBottom: '8px', fontWeight: 'bold' }}>🔥 Più usati</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {mostUsedFoods.slice(0, 5).map((food, i) => (
+                    <FoodRow key={i} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={favoriteKeys.has(foodKey(food))} useCount={food.useCount} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!selected && !query.trim() && !activeCategory && scanQueue.length === 0 && recentSearches.length > 0 && (
+              <div style={{ marginBottom: '14px' }}>
+                <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.15em', color: '#71717a', marginBottom: '8px', fontWeight: 'bold' }}>🔍 Ricerche recenti</div>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  {recentSearches.map((term, i) => (
+                    <button key={i} onClick={() => setQuery(term)} style={{ padding: '6px 12px', borderRadius: '999px', border: '1px solid #27272a', background: '#18181b', color: '#a1a1aa', fontSize: '11px', cursor: 'pointer' }}>
+                      {term}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {scanQueue.length > 0 && !selected && (
+              <div style={{ marginBottom: '14px', background: '#18181b', border: '1px solid #3f3f46', borderRadius: '12px', padding: '14px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', marginBottom: '10px' }}>📷 Prodotti scansionati ({scanQueue.length})</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px' }}>
+                  {scanQueue.map(item => (
+                    <div key={item.key} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ flex: 1, fontSize: '13px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.food.n}</span>
+                      <input type="number" value={item.grams} onChange={e => updateScanQueueGrams(item.key, e.target.value)} style={{ width: '60px', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '6px', padding: '6px 8px', color: 'white', fontSize: '12px', outline: 'none' }} />
+                      <span style={{ fontSize: '11px', color: '#71717a' }}>g</span>
+                      <button onClick={() => removeScanQueueItem(item.key)} style={{ background: 'none', border: 'none', color: '#fca5a5', fontSize: '14px', cursor: 'pointer', padding: '2px 6px' }}>✕</button>
+                    </div>
+                  ))}
+                </div>
+                <button onClick={addAllScanQueue} disabled={saving} style={{ width: '100%', padding: '10px', background: '#ef4444', border: 'none', borderRadius: '8px', color: 'white', fontSize: '13px', fontWeight: 'bold', cursor: 'pointer', opacity: saving ? 0.4 : 1 }}>
+                  Aggiungi tutti al diario ({scanQueue.length})
+                </button>
+              </div>
+            )}
+
             {!selected && (
               <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', marginBottom: '10px', paddingBottom: '2px' }}>
                 {CATEGORIES.map(c => (
@@ -1092,29 +1478,48 @@ export default function DietTracker({ userId, coachId, onClose }) {
                 ))}
               </div>
             )}
-            {combinedResults.length > 0 && !selected && (
-              <div style={{ marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {combinedResults.map((food, i) => (
-                  <button key={i} onClick={() => { setSelected(food); setGrams(''); }} style={{ textAlign: 'left', background: '#18181b', border: '1px solid #27272a', borderRadius: '10px', padding: '12px', color: 'white', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '14px' }}>
-                      {food.fromCoach ? '⭐ ' : food.online ? '🌐 ' : ''}{food.n}
-                      {food.brand && <span style={{ color: '#71717a', fontWeight: 400 }}> — {food.brand}</span>}
-                    </span>
-                    <span style={{ fontSize: '11px', color: '#71717a', flexShrink: 0, marginLeft: '8px' }}>{Math.round(food.kcal)} kcal/100g</span>
+            {sortedResults.length > 1 && !selected && (
+              <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+                {[['relevance', 'Rilevanza'], ['calories', 'Calorie'], ['name', 'Nome']].map(([key, label]) => (
+                  <button key={key} onClick={() => setSortMode(key)} style={{ padding: '5px 10px', borderRadius: '999px', border: sortMode === key ? '1px solid #3b82f6' : '1px solid #27272a', background: sortMode === key ? 'rgba(59,130,246,0.15)' : 'transparent', color: sortMode === key ? '#93c5fd' : '#71717a', fontSize: '10px', fontWeight: 600, cursor: 'pointer' }}>
+                    {label}
                   </button>
                 ))}
+              </div>
+            )}
+            {sortedResults.length > 0 && !selected && (
+              <div style={{ marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {sortedResults.map((food, i) => (
+                  <FoodRow key={i} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={favoriteKeys.has(foodKey(food))} />
+                ))}
+                {hasMoreOnline && (
+                  <button onClick={loadMoreOnline} disabled={loadingMoreOnline} style={{ padding: '10px', background: 'transparent', border: '1px dashed #3f3f46', borderRadius: '10px', color: '#71717a', fontSize: '12px', cursor: 'pointer' }}>
+                    {loadingMoreOnline ? 'Carico altri risultati...' : '↓ Carica altri risultati online'}
+                  </button>
+                )}
               </div>
             )}
             {searchingOnline && (
               <div style={{ fontSize: '11px', color: '#52525b', padding: '6px 4px' }}>🔍 Cerco anche online...</div>
             )}
-            {query.trim() && combinedResults.length === 0 && !selected && !searchingOnline && (
+            {query.trim() && sortedResults.length === 0 && !selected && !searchingOnline && (
               <div style={{ fontSize: '12px', color: '#71717a', padding: '8px' }}>Nessun cibo trovato. Usa "Cibo non in lista" qui sotto 👇</div>
             )}
             {selected && (
               <div style={{ marginTop: '10px', background: '#18181b', border: '1px solid #3f3f46', borderRadius: '12px', padding: '16px' }}>
-                <div style={{ fontSize: '15px', fontWeight: 'bold', marginBottom: '2px' }}>{selected.n}</div>
-                {selected.brand && <div style={{ fontSize: '11px', color: '#71717a', marginBottom: '8px' }}>{selected.brand}</div>}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '15px', fontWeight: 'bold', marginBottom: '2px' }}>{selected.n}</div>
+                    {selected.brand && <div style={{ fontSize: '11px', color: '#71717a', marginBottom: '4px' }}>{selected.brand}</div>}
+                    <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', color: hasCompleteData(selected) ? '#4ade80' : '#fbbf24', background: hasCompleteData(selected) ? 'rgba(74,222,128,0.12)' : 'rgba(251,191,36,0.12)' }}>
+                      {hasCompleteData(selected) ? 'Dati completi' : 'Dati parziali'}
+                    </span>
+                  </div>
+                  <button onClick={() => toggleFavorite(selected)} title={favoriteKeys.has(foodKey(selected)) ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+                    style={{ flexShrink: 0, background: '#27272a', border: 'none', borderRadius: '8px', width: '36px', height: '36px', fontSize: '16px', cursor: 'pointer', color: favoriteKeys.has(foodKey(selected)) ? '#fbbf24' : '#71717a' }}>
+                    {favoriteKeys.has(foodKey(selected)) ? '★' : '☆'}
+                  </button>
+                </div>
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', margin: '10px 0 12px' }}>
                   <input type="number" value={grams} onChange={e => setGrams(e.target.value)} placeholder="Grammi" autoFocus style={{ ...inputStyle, flex: 1 }} />
                   <span style={{ fontSize: '13px', color: '#a1a1aa' }}>g</span>
