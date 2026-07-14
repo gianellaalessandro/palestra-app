@@ -633,6 +633,30 @@ useEffect(() => {
       };
     });
   };
+  // Mappa i campi camelCase usati nello stato client alle colonne reali di profiles: usata sia
+  // dal form di modifica cliente sia dalla sezione anagrafica dentro Misure, così un salvataggio
+  // dall'una o dall'altra scrive sempre nello stesso posto con la stessa logica di conferma.
+  const PROFILE_COLUMN_MAP = {
+    name: 'name', surname: 'surname', dob: 'birth_date', gender: 'gender', phone: 'phone',
+    fase: 'fase', tipo: 'tipo', notes: 'notes', clientCode: 'client_code',
+    checkInEnabled: 'check_in_enabled', activityLevel: 'activity_level',
+  };
+  const saveClientProfile = async (client, patch) => {
+    const faseChanged = patch.fase !== undefined && patch.fase !== client.fase;
+    const localPatch = { ...patch, ...(faseChanged ? { aiGoalConfirmedAt: null } : {}) };
+    if (!client.fromSupabase) { updateClient(client.id, localPatch); return true; }
+    const payload = {};
+    Object.entries(patch).forEach(([k, v]) => { if (PROFILE_COLUMN_MAP[k]) payload[PROFILE_COLUMN_MAP[k]] = v === '' ? null : v; });
+    if (faseChanged) payload.ai_goal_confirmed_at = null;
+    if (Object.keys(payload).length === 0) return true;
+    // Un UPDATE bloccato da RLS non genera un errore JS: PostgREST risponde comunque con successo
+    // ma zero righe modificate, quindi va controllato esplicitamente (vedi il bug reale corretto
+    // in precedenza sul salvataggio scheda cliente).
+    const { data: rows, error } = await supabase.from('profiles').update(payload).eq('id', client.id).select('id');
+    if (error || !rows || rows.length === 0) { console.error('Errore salvataggio profilo cliente:', error); alert('Salvataggio non riuscito, riprova.'); return false; }
+    updateClient(client.id, localPatch);
+    return true;
+  };
 const addMeasurement = async (clientId, m) => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -1054,21 +1078,15 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             onSave={async (c) => {
               // Se la fase cambia da qui (non dal flusso di conferma dedicato dell'assistente
               // Coach AI), la conferma precedente non è più valida per la nuova fase: va richiesta
-              // di nuovo, altrimenti l'assistente darebbe per buono un obiettivo mai confermato.
-              const faseChanged = c.fase !== currentClient.fase;
-              if (currentClient.fromSupabase) {
-                const { data: rows, error } = await supabase.from('profiles').update({
-                  name: c.name, surname: c.surname || null, birth_date: c.dob || null, gender: c.gender || null,
-                  phone: c.phone || null, fase: c.fase, tipo: c.tipo, notes: c.notes || null,
-                  client_code: c.clientCode || null, check_in_enabled: !!c.checkInEnabled,
-                  activity_level: c.activityLevel || null,
-                  ...(faseChanged ? { ai_goal_confirmed_at: null } : {}),
-                }).eq('id', currentClient.id).select('id');
-                // Un UPDATE bloccato da RLS non genera un errore JS: PostgREST risponde comunque
-                // con successo ma zero righe modificate, quindi va controllato esplicitamente.
-                if (error || !rows || rows.length === 0) { console.error('Errore salvataggio cliente:', error); alert('Salvataggio non riuscito, riprova.'); return; }
-              }
-              updateClient(currentClient.id, { ...c, ...(faseChanged ? { aiGoalConfirmedAt: null } : {}) });
+              // di nuovo, altrimenti l'assistente darebbe per buono un obiettivo mai confermato
+              // (gestito dentro saveClientProfile confrontando patch.fase con client.fase).
+              const ok = await saveClientProfile(currentClient, {
+                name: c.name, surname: c.surname || null, dob: c.dob || null, gender: c.gender || null,
+                phone: c.phone || null, fase: c.fase, tipo: c.tipo, notes: c.notes || null,
+                clientCode: c.clientCode || null, checkInEnabled: !!c.checkInEnabled,
+                activityLevel: c.activityLevel || null,
+              });
+              if (!ok) return;
               setView({ name: 'client', clientId: currentClient.id });
             }}
             onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
@@ -1137,6 +1155,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
         {view.name === 'newMeasurement' && currentClient && (
           <MeasurementForm
             onSave={(m) => { addMeasurement(currentClient.id, m); setView({ name: 'client', clientId: currentClient.id }); }}
+            onSaveProfile={(patch) => saveClientProfile(currentClient, patch)}
             onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
             client={currentClient}
           />
@@ -1145,6 +1164,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
           <MeasurementForm
             measurement={(data.measurements[currentClient.id] || []).find(m => m.id === view.measurementId)}
             onSave={(m) => { updateMeasurement(currentClient.id, view.measurementId, m); setView({ name: 'client', clientId: currentClient.id }); }}
+            onSaveProfile={(patch) => saveClientProfile(currentClient, patch)}
             onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
             client={currentClient}
           />
@@ -2496,7 +2516,7 @@ export function resizeImageToDataUrl(file, maxSize = 800, quality = 0.72) {
 }
 
 // ---------- MEASUREMENT FORM ----------
-function MeasurementForm({ onSave, onCancel, client, measurement }) {
+function MeasurementForm({ onSave, onSaveProfile, onCancel, client, measurement }) {
   const [type, setType] = useState(measurement?.type || 'full');
 const [date, setDate] = useState(measurement?.date || todayStr());
 const [body, setBody] = useState(measurement?.body || {});
@@ -2504,6 +2524,15 @@ const [circ, setCirc] = useState(measurement?.circ || {});
 const [notes, setNotes] = useState(measurement?.notes || '');
 const [photos, setPhotos] = useState(measurement?.photos || []);
 const [uploading, setUploading] = useState(false);
+  // Dati anagrafici e obiettivo: vivono sul profilo cliente (profiles), non sulla singola
+  // misurazione, ma il Coach AI ne ha bisogno insieme a peso/altezza per calcolare BMR/TDEE.
+  // Mostrarli qui evita al coach di dover andare avanti e indietro tra Misure e Modifica cliente.
+  const [gender, setGender] = useState(client.gender || '');
+  const [dob, setDob] = useState(client.dob || '');
+  const [activityLevel, setActivityLevel] = useState(client.activityLevel || '');
+  const [fase, setFase] = useState(client.fase || 'bulk');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const age = dob ? Math.floor((Date.now() - new Date(dob).getTime()) / (365.25 * 86400000)) : null;
   const setB = (k, v) => setBody(b => ({ ...b, [k]: v === '' ? null : v }));
   const setC = (k, v) => setCirc(c => ({ ...c, [k]: v === '' ? null : v }));
 
@@ -2535,7 +2564,18 @@ const [uploading, setUploading] = useState(false);
     }
   }, [body.weight, body.height]);
 
-  const submit = () => {
+  const submit = async () => {
+    const profilePatch = {};
+    if (gender !== (client.gender || '')) profilePatch.gender = gender || null;
+    if (dob !== (client.dob || '')) profilePatch.dob = dob || null;
+    if (activityLevel !== (client.activityLevel || '')) profilePatch.activityLevel = activityLevel || null;
+    if (fase !== (client.fase || 'bulk')) profilePatch.fase = fase;
+    if (Object.keys(profilePatch).length > 0 && onSaveProfile) {
+      setSavingProfile(true);
+      const ok = await onSaveProfile(profilePatch);
+      setSavingProfile(false);
+      if (!ok) return;
+    }
     const m = { date, type, notes, ...(measurement?.id && { id: measurement.id }) };
     if (type === 'full' || type === 'both') m.body = body;
     if (type === 'circ' || type === 'both') m.circ = circ;
@@ -2549,6 +2589,83 @@ const [uploading, setUploading] = useState(false);
       <div className="text-sm text-zinc-400 mb-5">{client.name} {client.surname}</div>
 
       <Field label="Data" type="date" value={date} onChange={setDate} />
+
+      <div className="mt-5">
+        <div className="text-xs uppercase tracking-wider text-red-500 mb-3 flex items-center gap-1.5 font-bold">
+          <User className="w-3 h-3" /> Anagrafica e obiettivo
+        </div>
+        <div className="text-[10px] text-zinc-500 mb-3">
+          Servono al Coach AI per calcolare BMR, TDEE e fabbisogno calorico: vanno inseriti una sola volta, non a ogni misurazione.
+        </div>
+        <div className="mb-3">
+          <label className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5 block">
+            Sesso {!gender && <span className="text-red-500 normal-case font-normal">· mancante</span>}
+          </label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {['M', 'F', 'Altro'].map(g => (
+              <button
+                key={g}
+                onClick={() => setGender(g)}
+                className={`py-2.5 rounded-lg text-sm font-bold transition ${gender === g
+                  ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
+                  : 'bg-zinc-800/60 text-zinc-400 hover:bg-zinc-800'}`}
+              >{g}</button>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2 mb-3">
+          <Field label="Data di nascita" type="date" value={dob} onChange={setDob} />
+          <div>
+            <label className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5 block">Età (calcolata)</label>
+            <div className="w-full bg-black/20 border border-zinc-800 rounded-lg px-3 py-2.5 text-sm text-zinc-400">
+              {age != null ? `${age} anni` : '–'}
+            </div>
+          </div>
+        </div>
+        <div className="mb-3">
+          <label className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5 block">
+            Livello di attività {!activityLevel && <span className="text-red-500 normal-case font-normal">· mancante</span>}
+          </label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              { id: 'sedentario', label: 'Sedentario' },
+              { id: 'leggero', label: 'Leggero' },
+              { id: 'moderato', label: 'Moderato' },
+              { id: 'attivo', label: 'Attivo' },
+              { id: 'molto_attivo', label: 'Molto attivo' },
+            ].map(o => (
+              <button
+                key={o.id}
+                onClick={() => setActivityLevel(o.id)}
+                className={`py-2.5 rounded-lg text-xs font-bold transition ${activityLevel === o.id
+                  ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
+                  : 'bg-zinc-800/60 text-zinc-400 hover:bg-zinc-800'}`}
+              >{o.label}</button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <label className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5 block">Obiettivo (fase nutrizionale)</label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {[
+              { id: 'bulk', label: 'Bulk' },
+              { id: 'mantenimento', label: 'Mantenimento' },
+              { id: 'cut', label: 'Cut' },
+            ].map(o => (
+              <button
+                key={o.id}
+                onClick={() => setFase(o.id)}
+                className={`py-2.5 rounded-lg text-xs font-bold transition ${fase === o.id
+                  ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
+                  : 'bg-zinc-800/60 text-zinc-400 hover:bg-zinc-800'}`}
+              >{o.label}</button>
+            ))}
+          </div>
+          {fase !== (client.fase || 'bulk') && (
+            <div className="text-[10px] text-amber-400 mt-1.5">Cambiando l'obiettivo da qui, andrà riconfermato nel tab Coach AI prima di ricevere nuovi consigli.</div>
+          )}
+        </div>
+      </div>
 
       <div className="mt-4">
         <div className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5">Tipo di rilevazione</div>
@@ -2663,8 +2780,8 @@ const [uploading, setUploading] = useState(false);
     <div className="fixed bottom-0 left-0 right-0 z-20 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800 px-4 pt-3" style={{paddingBottom: 'max(12px, env(safe-area-inset-bottom))'}}>
         <div className="max-w-3xl mx-auto flex gap-2">
           <button onClick={onCancel} className="flex-1 py-3 rounded-xl border border-zinc-800 text-zinc-300 font-semibold">Annulla</button>
-          <button onClick={submit} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/30">
-            <Save className="w-4 h-4" /> Salva misurazione
+          <button onClick={submit} disabled={savingProfile} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/30 disabled:opacity-50">
+            <Save className="w-4 h-4" /> {savingProfile ? 'Salvataggio...' : 'Salva misurazione'}
           </button>
         </div>
       </div>

@@ -33,6 +33,16 @@ export function estimateTDEE(bmr, activityLevel) {
   return Math.round(bmr * mult);
 }
 
+// Target calorico consigliato in base all'obiettivo dichiarato: stessi offset già usati nei
+// messaggi di generateRecommendations (200-300 kcal in bulk, 150-250 kcal in cut), qui come
+// singolo numero di riferimento invece che come range descrittivo.
+const CALORIE_TARGET_OFFSET = { bulk: 250, cut: -200, mantenimento: 0 };
+export function estimateCalorieTarget(tdee, fase) {
+  if (tdee == null) return null;
+  const offset = CALORIE_TARGET_OFFSET[fase] ?? 0;
+  return Math.round(tdee + offset);
+}
+
 // Trend di peso su regressione lineare semplice (minimi quadrati) sui punti della finestra
 // recente. Richiede almeno 3 settimane di dati per essere considerato affidabile, altrimenti
 // null esplicito — un plateau o un trend dedotto da 2 pesate non ha valore statistico.
@@ -229,19 +239,34 @@ export function generateRecommendations({ fase, weightTrend, tdee, avgLoggedKcal
   return recs;
 }
 
+// Elenco esplicito dei campi obbligatori ancora mancanti, per mostrare all'utente esattamente
+// cosa compilare invece di un generico "dati insufficienti". Se è disponibile la massa magra
+// (Katch-McArdle), peso/altezza/età/sesso non sono più indispensabili per il BMR — restano
+// comunque utili altrove (trend di peso, ecc.) ma non bloccano il calcolo del TDEE.
+export function computeMissingRequiredFields({ weightKg, heightCm, age, gender, activityLevel, leanMassKg }) {
+  const missing = [];
+  const hasLeanMass = leanMassKg != null && leanMassKg > 0;
+  if (!hasLeanMass) {
+    if (weightKg == null) missing.push('peso');
+    if (heightCm == null) missing.push('altezza');
+    if (age == null) missing.push('data di nascita');
+    if (!gender) missing.push('sesso');
+  }
+  if (!activityLevel) missing.push('livello di attività');
+  return missing;
+}
+
 // Orchestratore: applica il doppio gate (obiettivo confermato + coerente col trend osservato)
 // prima di restituire consigli numerici. Se il gate non passa, needsGoalConfirmation: true e
 // nessun consiglio — mai un numero generato su un obiettivo non dichiarato o incoerente.
 export function runCoachAdvisor({ profile, measurements, foodLogRows, workoutSessions, checkIns, activeWorkout, windowDays = 28 }) {
   const latestMeasurement = [...(measurements || [])].sort((a, b) => new Date(b.date) - new Date(a.date))[0] || {};
   const age = profile?.birth_date ? Math.floor((Date.now() - new Date(profile.birth_date).getTime()) / (365.25 * 86400000)) : null;
+  const weightKg = latestMeasurement.weight != null ? Number(latestMeasurement.weight) : null;
+  const heightCm = latestMeasurement.height != null ? Number(latestMeasurement.height) : null;
+  const leanMassKg = latestMeasurement.lean_mass != null ? Number(latestMeasurement.lean_mass) : null;
 
-  const bmrResult = estimateBMR({
-    weightKg: latestMeasurement.weight != null ? Number(latestMeasurement.weight) : null,
-    heightCm: latestMeasurement.height != null ? Number(latestMeasurement.height) : null,
-    age, gender: profile?.gender,
-    leanMassKg: latestMeasurement.lean_mass != null ? Number(latestMeasurement.lean_mass) : null,
-  });
+  const bmrResult = estimateBMR({ weightKg, heightCm, age, gender: profile?.gender, leanMassKg });
   const tdee = bmrResult ? estimateTDEE(bmrResult.bmr, profile?.activity_level) : null;
 
   const weightTrend = computeWeightTrend(measurements, windowDays);
@@ -280,15 +305,19 @@ export function runCoachAdvisor({ profile, measurements, foodLogRows, workoutSes
 
   const recommendations = needsGoalConfirmation ? [] : generateRecommendations({
     fase: profile.fase, weightTrend, tdee, avgLoggedKcal: intake.avgKcal,
-    weightKg: latestMeasurement.weight != null ? Number(latestMeasurement.weight) : null,
-    avgLoggedProtein: intake.avgProtein, trainingLoad, loggingReliability,
+    weightKg, avgLoggedProtein: intake.avgProtein, trainingLoad, loggingReliability,
+  });
+
+  const calorieTarget = estimateCalorieTarget(tdee, profile?.fase);
+  const missingRequiredFields = computeMissingRequiredFields({
+    weightKg, heightCm, age, gender: profile?.gender, activityLevel: profile?.activity_level, leanMassKg,
   });
 
   return {
-    bmr: bmrResult?.bmr ?? null, bmrFormula: bmrResult?.formula ?? null, tdee,
+    bmr: bmrResult?.bmr ?? null, bmrFormula: bmrResult?.formula ?? null, tdee, calorieTarget,
     weightTrend, intake, loggingReliability, status,
     scores: { adherence: adherenceScore, recovery: recoveryScore, loadVsIntake: loadVsIntakeFlag },
     trainingLoad, recommendations,
-    needsGoalConfirmation, trendConflictsWithFase,
+    needsGoalConfirmation, trendConflictsWithFase, missingRequiredFields,
   };
 }

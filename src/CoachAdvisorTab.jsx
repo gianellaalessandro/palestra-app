@@ -152,7 +152,14 @@ export default function CoachAdvisorTab({ client, measurements, workouts, sessio
             TDEE stimato {result.tdee} kcal ({result.bmrFormula === 'katch-mcardle' ? 'Katch-McArdle' : 'Mifflin-St Jeor'}) · media loggata {result.intake.avgKcal ?? '–'} kcal
           </div>
         ) : (
-          <div className="text-xs text-zinc-500 mt-1">TDEE non calcolabile: mancano peso/altezza/età/sesso o il livello di attività.</div>
+          <div className="text-xs text-amber-400 mt-1">
+            TDEE non calcolabile: manca{result.missingRequiredFields.length === 1 ? '' : 'no'} {result.missingRequiredFields.join(', ') || 'un dato obbligatorio'} (scheda Misure).
+          </div>
+        )}
+        {result.calorieTarget != null && (
+          <div className="text-xs text-zinc-400 mt-1">
+            Target calorico consigliato: <span className="text-white font-bold">{result.calorieTarget} kcal</span> per l'obiettivo {FASE_OPTIONS.find(f => f.id === client.fase)?.label || client.fase}
+          </div>
         )}
         {result.loggingReliability === 'probabile_sottostima' && (
           <div className="text-xs text-amber-400 mt-2 flex items-start gap-1">
