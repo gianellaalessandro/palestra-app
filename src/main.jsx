@@ -42,12 +42,6 @@ class RootErrorBoundary extends React.Component {
           >
             Ricarica
           </button>
-          {/* Dettaglio tecnico temporaneo per diagnosticare il crash segnalato da un cliente:
-              se ricompare, permette di leggere il vero errore da uno screenshot invece di dover
-              accedere agli strumenti sviluppatore del suo telefono. Da rimuovere una volta risolto. */}
-          <div style={{ marginTop: '28px', fontSize: '11px', color: '#52525b', fontFamily: 'monospace', maxWidth: '90vw', wordBreak: 'break-word' }}>
-            {String(this.state.error?.message || this.state.error)}
-          </div>
         </div>
       );
     }
