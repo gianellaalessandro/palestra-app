@@ -803,8 +803,8 @@ const saveSession = async (clientId, workoutId, session) => {
     };
     // Se la sessione ha già un UUID reale da Supabase, aggiorniamo; altrimenti inseriamo
     if (session.id && session.id.includes('-')) {
-      const { error } = await supabase.from('workout_sessions').update(payload).eq('id', session.id);
-      if (error) console.error('Errore salvataggio sessione:', error);
+      const { data: rows, error } = await supabase.from('workout_sessions').update(payload).eq('id', session.id).select('id');
+      if (error || !rows || rows.length === 0) console.error('Errore salvataggio sessione:', error || 'nessuna riga aggiornata (RLS?)');
     } else {
       const { data: row, error } = await supabase.from('workout_sessions').insert(payload).select().single();
       if (error) { console.error('Errore salvataggio sessione:', error); return; }
@@ -902,10 +902,13 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
       ...d,
       clients: d.clients.map(c => c.id === clientId ? { ...c, fase, activityLevel, aiGoalConfirmedAt: confirmedAt } : c),
     }));
-    const { error } = await supabase.from('profiles').update({
+    const { data: rows, error } = await supabase.from('profiles').update({
       fase, activity_level: activityLevel || null, ai_goal_confirmed_at: confirmedAt,
-    }).eq('id', clientId);
-    if (error) { console.error('Errore conferma obiettivo:', error); alert('Salvataggio non riuscito, riprova.'); }
+    }).eq('id', clientId).select('id');
+    // Un UPDATE bloccato da RLS non genera un errore JS: PostgREST risponde comunque con successo
+    // ma zero righe modificate. Senza controllare `rows.length` il salvataggio sembrerebbe riuscito
+    // anche quando in realtà non ha scritto nulla.
+    if (error || !rows || rows.length === 0) { console.error('Errore conferma obiettivo:', error); alert('Salvataggio non riuscito, riprova.'); }
   };
 
   // ---- Exercise library mutators ----
@@ -1054,14 +1057,16 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
               // di nuovo, altrimenti l'assistente darebbe per buono un obiettivo mai confermato.
               const faseChanged = c.fase !== currentClient.fase;
               if (currentClient.fromSupabase) {
-                const { error } = await supabase.from('profiles').update({
+                const { data: rows, error } = await supabase.from('profiles').update({
                   name: c.name, surname: c.surname || null, birth_date: c.dob || null, gender: c.gender || null,
                   phone: c.phone || null, fase: c.fase, tipo: c.tipo, notes: c.notes || null,
                   client_code: c.clientCode || null, check_in_enabled: !!c.checkInEnabled,
                   activity_level: c.activityLevel || null,
                   ...(faseChanged ? { ai_goal_confirmed_at: null } : {}),
-                }).eq('id', currentClient.id);
-                if (error) { console.error('Errore salvataggio cliente:', error); alert('Salvataggio non riuscito, riprova.'); return; }
+                }).eq('id', currentClient.id).select('id');
+                // Un UPDATE bloccato da RLS non genera un errore JS: PostgREST risponde comunque
+                // con successo ma zero righe modificate, quindi va controllato esplicitamente.
+                if (error || !rows || rows.length === 0) { console.error('Errore salvataggio cliente:', error); alert('Salvataggio non riuscito, riprova.'); return; }
               }
               updateClient(currentClient.id, { ...c, ...(faseChanged ? { aiGoalConfirmedAt: null } : {}) });
               setView({ name: 'client', clientId: currentClient.id });
