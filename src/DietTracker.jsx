@@ -1,6 +1,23 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from './supabase.js';
 
+// Decodifica barcode lato JS (funziona su tutti i browser, incluso Safari/iOS dove l'API
+// nativa BarcodeDetector non esiste) invece di affidarsi solo a window.BarcodeDetector.
+// Caricata dinamicamente solo quando si apre davvero lo scanner: è una libreria pesante
+// e non deve appesantire il caricamento del resto del contacalorie.
+async function createBarcodeReader() {
+  const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] = await Promise.all([
+    import('@zxing/browser'),
+    import('@zxing/library'),
+  ]);
+  const hints = new Map([
+    [DecodeHintType.POSSIBLE_FORMATS, [
+      BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.CODE_128,
+    ]],
+  ]);
+  return new BrowserMultiFormatReader(hints);
+}
+
 const FOODS = [
   { n: 'Pasta di semola (cruda)', kcal: 353, p: 11, c: 71, f: 1.5 },
   { n: 'Pasta integrale (cruda)', kcal: 345, p: 13, c: 66, f: 2.5 },
@@ -377,64 +394,37 @@ function fmtDate(s) {
 
 function ScannerModal({ onResult, onClose }) {
   const videoRef = useRef(null);
-  const canvasRef = useRef(null);
-  const streamRef = useRef(null);
-  const rafRef = useRef(null);
+  const controlsRef = useRef(null);
   const [status, setStatus] = useState('start');
   const [manualCode, setManualCode] = useState('');
   const [showManual, setShowManual] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+
     const start = async () => {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
-        });
-        if (cancelled) { stream.getTracks().forEach(t => t.stop()); return; }
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play();
-          setStatus('scanning');
-          scanLoop(cancelled);
-        }
+        const codeReader = await createBarcodeReader();
+        if (cancelled) return;
+        const controls = await codeReader.decodeFromConstraints(
+          { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+          videoRef.current,
+          (result, err) => {
+            if (cancelled || !result) return;
+            cancelled = true;
+            stopCamera();
+            lookupBarcode(result.getText());
+          }
+        );
+        if (cancelled) { controls.stop(); return; }
+        controlsRef.current = controls;
+        setStatus('scanning');
       } catch (e) {
         if (!cancelled) {
           setStatus('error');
           setShowManual(true);
         }
       }
-    };
-
-    const scanLoop = (cancelledRef) => {
-      const tick = async () => {
-        if (cancelledRef) return;
-        const video = videoRef.current;
-        const canvas = canvasRef.current;
-        if (!video || !canvas || video.readyState < 2) {
-          rafRef.current = requestAnimationFrame(tick);
-          return;
-        }
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(video, 0, 0);
-        try {
-          if ('BarcodeDetector' in window) {
-            const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
-            const codes = await detector.detect(canvas);
-            if (codes.length > 0) {
-              cancelled = true;
-              stopCamera();
-              await lookupBarcode(codes[0].rawValue);
-              return;
-            }
-          }
-        } catch {}
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      rafRef.current = requestAnimationFrame(tick);
     };
 
     start();
@@ -445,11 +435,8 @@ function ScannerModal({ onResult, onClose }) {
   }, []);
 
   const stopCamera = () => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => t.stop());
-      streamRef.current = null;
-    }
+    controlsRef.current?.stop();
+    controlsRef.current = null;
   };
 
   const lookupBarcode = async (barcode) => {
@@ -486,36 +473,27 @@ function ScannerModal({ onResult, onClose }) {
     await lookupBarcode(code);
   };
 
-  // Fallback per Safari: input file con fotocamera
+  // Fallback per fotocamere/browser dove la scansione live non parte (es. Safari/iOS):
+  // scatta una foto e la decodifica con lo stesso motore JS della scansione live.
   const handleFileInput = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setStatus('loading');
+    const url = URL.createObjectURL(file);
     try {
-      const img = document.createElement('img');
-      const url = URL.createObjectURL(file);
-      img.src = url;
-      await new Promise(r => { img.onload = r; });
-      const canvas = document.createElement('canvas');
-      canvas.width = img.width; canvas.height = img.height;
-      canvas.getContext('2d').drawImage(img, 0, 0);
+      const reader = await createBarcodeReader();
+      const result = await reader.decodeFromImageUrl(url);
+      await lookupBarcode(result.getText());
+    } catch (err) {
+      setStatus('notfound');
+      setShowManual(true);
+    } finally {
       URL.revokeObjectURL(url);
-      if ('BarcodeDetector' in window) {
-        const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
-        const codes = await detector.detect(canvas);
-        if (codes.length > 0) { await lookupBarcode(codes[0].rawValue); return; }
-      }
-      setStatus('notfound');
-      setShowManual(true);
-    } catch {
-      setStatus('notfound');
-      setShowManual(true);
     }
   };
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 20000, display: 'flex', flexDirection: 'column', fontFamily: 'Manrope, sans-serif' }}>
-      <canvas ref={canvasRef} style={{ display: 'none' }} />
       <div style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: '12px', background: 'rgba(0,0,0,0.8)', borderBottom: '1px solid #27272a', flexShrink: 0 }}>
         <button onClick={() => { stopCamera(); onClose(); }} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '20px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
         <div>
