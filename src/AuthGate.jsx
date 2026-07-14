@@ -61,6 +61,9 @@ export default function AuthGate({ children }) {
 
   const signOut = async () => {
     await supabase.auth.signOut();
+    // La cache locale del coach (src/App.jsx, STORAGE_KEY) non è legata all'utente: se un altro
+    // coach accede da questo stesso browser vedrebbe per un istante i clienti del coach precedente.
+    localStorage.removeItem('gymtrainer-data-v1');
   };
 
   if (loading) {
@@ -346,44 +349,52 @@ function AuthScreen() {
 
   const handleSignup = async () => {
     setError(''); setInfo(''); setLoading(true);
+    try {
+      const cleanCode = inviteCode.trim().toUpperCase();
+      const { data: inviteRows, error: inviteError } = await supabase
+        .rpc('validate_invitation_code', { p_code: cleanCode });
 
-    const cleanCode = inviteCode.trim().toUpperCase();
-    const { data: inviteRows, error: inviteError } = await supabase
-      .rpc('validate_invitation_code', { p_code: cleanCode });
+      const invite = inviteRows?.[0];
+      if (inviteError || !invite) {
+        setError('Codice invito non valido o gia utilizzato');
+        return;
+      }
 
-    const invite = inviteRows?.[0];
-    if (inviteError || !invite) {
-      setError('Codice invito non valido o gia utilizzato');
-      setLoading(false);
-      return;
-    }
-
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          role: 'athlete',
-          coach_id: invite.coach_id,
-          name: name,
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            role: 'athlete',
+            coach_id: invite.coach_id,
+            name: name,
+          },
         },
-      },
-    });
+      });
 
-    if (error) {
-      setError(error.message);
+      if (error) {
+        setError(error.message);
+        return;
+      }
+
+      if (data.user) {
+        const { error: surnameError } = await supabase.from('profiles').update({ surname }).eq('id', data.user.id);
+        const { data: redeemed, error: redeemError } = await supabase.rpc('redeem_invitation_code', { p_code: cleanCode, p_user_id: data.user.id });
+        if (surnameError || redeemError || !redeemed) {
+          console.error('Errore post-registrazione:', surnameError || redeemError || 'codice non riscattato');
+          setInfo('Registrazione completata, ma alcuni dati potrebbero non essere stati salvati correttamente. Contatta il coach se qualcosa non funziona.');
+          setMode('login');
+          return;
+        }
+      }
+
+      setInfo('Registrazione completata! Ora puoi accedere.');
+      setMode('login');
+    } catch (e) {
+      setError('Errore di connessione: ' + e.message);
+    } finally {
       setLoading(false);
-      return;
     }
-
-    if (data.user) {
-      await supabase.from('profiles').update({ surname }).eq('id', data.user.id);
-      await supabase.rpc('redeem_invitation_code', { p_code: cleanCode, p_user_id: data.user.id });
-    }
-
-    setInfo('Registrazione completata! Ora puoi accedere.');
-    setMode('login');
-    setLoading(false);
   };
 
   const submit = (e) => {

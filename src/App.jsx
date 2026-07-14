@@ -147,6 +147,13 @@ const saveData = async (data) => {
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
+// Per interpolare testo libero (nomi esercizi, note, ecc.) dentro l'HTML dell'export PDF
+// (document.write, stessa origine dell'app): senza escape un nome tipo "</title><script>..."
+// eseguirebbe codice arbitrario con accesso a localStorage/sessione.
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[c]));
+
 // ---------- VIDEO URL PARSER ----------
 export const parseVideoUrl = (url) => {
   if (!url) return null;
@@ -157,24 +164,40 @@ export const parseVideoUrl = (url) => {
   if (url.match(/\.(mp4|webm|mov|m4v)(\?.*)?$/i)) return { type: 'file', embed: url };
   return { type: 'link', embed: url };
 };
-const mapSupabaseMeasurement = (row) => ({
-  id: row.id,
-  date: row.date,
-  type: row.type || 'full',
-  notes: row.notes || '',
-  body: (row.weight || row.height || row.bmi || row.fat_mass) ? {
+const mapSupabaseMeasurement = (row) => {
+  const body = {
     weight: row.weight, height: row.height, bmi: row.bmi,
     bodyFat: row.fat_mass, leanMass: row.lean_mass, muscleMass: row.muscle_mass,
     water: row.water, visceral: row.visceral, bmr: row.bmr,
-  } : undefined,
-  circ: (row.waist || row.chest || row.neck) ? {
+  };
+  const circ = {
     neck: row.neck, shoulders: row.shoulders, chest: row.chest,
     waist: row.waist, hips: row.hips, abdomen: row.abdomen,
     bicepR: row.right_arm, bicepL: row.left_arm,
     forearmR: row.right_forearm, forearmL: row.left_forearm,
     thighR: row.right_thigh, thighL: row.left_thigh,
     calfR: row.right_calf, calfL: row.left_calf,
-  } : undefined,
+  };
+  const photos = [];
+  if (row.photo_front) photos.push({ tag: 'front', dataUrl: row.photo_front });
+  if (row.photo_side) photos.push({ tag: 'side', dataUrl: row.photo_side });
+  if (row.photo_back) photos.push({ tag: 'back', dataUrl: row.photo_back });
+  return {
+    id: row.id,
+    date: row.date,
+    type: row.type || 'full',
+    notes: row.notes || '',
+    body: Object.values(body).some(v => v != null) ? body : undefined,
+    circ: Object.values(circ).some(v => v != null) ? circ : undefined,
+    photos,
+  };
+};
+// Lo schema prevede una sola foto per tag (photo_front/side/back): il form ne permette più di una
+// per tag prima del salvataggio (per confrontarle), ma solo l'ultima per tag viene persistita.
+const photosToColumns = (photos) => ({
+  photo_front: photos?.filter(p => p.tag === 'front').slice(-1)[0]?.dataUrl || null,
+  photo_side: photos?.filter(p => p.tag === 'side').slice(-1)[0]?.dataUrl || null,
+  photo_back: photos?.filter(p => p.tag === 'back').slice(-1)[0]?.dataUrl || null,
 });
 const mapSupabaseWorkout = (row) => ({
   id: row.id,
@@ -327,6 +350,7 @@ export const styles = {
 // ---------- MAIN APP ----------
 export default function App() {
   const [data, setData] = useState(null);
+  const [clientsReady, setClientsReady] = useState(false);
   const [view, setView] = useState({ name: 'home' });
   const [search, setSearch] = useState('');
   const [templates, setTemplates] = useState([]);
@@ -396,6 +420,8 @@ useEffect(() => {
       }));
     } catch (err) {
       console.error('Errore atleti Supabase:', err);
+    } finally {
+      setClientsReady(true);
     }
   };
   fetchAthletes();
@@ -574,7 +600,11 @@ useEffect(() => {
 
   return () => { supabase.removeChannel(channel); };
 }, [view.name, view.clientId]);
-  if (!data) return (
+  // Aspetta anche il primo fetch reale dei clienti da Supabase: senza questo, se la cache
+  // locale (localStorage) contenesse ancora clienti di un altro coach (browser condiviso,
+  // sessioni precedenti a questa correzione), verrebbero mostrati per un istante prima di
+  // essere sovrascritti dai dati corretti.
+  if (!data || !clientsReady) return (
     <div className="min-h-screen bg-zinc-950 text-red-500 flex items-center justify-center" style={{ fontFamily: styles.fontBody }}>
       Caricamento...
     </div>
@@ -583,16 +613,31 @@ useEffect(() => {
   // ----- mutators -----
   const addClient = (c) => setData(d => ({ ...d, clients: [...d.clients, { ...c, id: uid(), createdAt: Date.now() }] }));
   const updateClient = (id, patch) => setData(d => ({ ...d, clients: d.clients.map(c => c.id === id ? { ...c, ...patch } : c) }));
-  const deleteClient = (id) => setData(d => {
-    const { [id]: _m, ...mRest } = d.measurements;
-    const { [id]: _w, ...wRest } = d.workouts;
-    return { ...d, clients: d.clients.filter(c => c.id !== id), measurements: mRest, workouts: wRest };
-  });
+  const deleteClient = async (id) => {
+    const client = data.clients.find(c => c.id === id);
+    if (client?.fromSupabase) {
+      const { error } = await supabase.from('profiles').delete().eq('id', id);
+      if (error) { console.error('Errore eliminazione cliente:', error); alert('Eliminazione non riuscita, riprova.'); return; }
+    }
+    setData(d => {
+      const { [id]: _m, ...mRest } = d.measurements;
+      const { [id]: _w, ...wRest } = d.workouts;
+      const { [id]: _s, ...sRest } = d.sessions;
+      const { [id]: _msg, ...msgRest } = d.messages;
+      const { [id]: _ci, ...ciRest } = d.checkIns;
+      const { [id]: _nt, ...ntRest } = d.nutritionTargets;
+      return {
+        ...d, clients: d.clients.filter(c => c.id !== id),
+        measurements: mRest, workouts: wRest, sessions: sRest,
+        messages: msgRest, checkIns: ciRest, nutritionTargets: ntRest,
+      };
+    });
+  };
 const addMeasurement = async (clientId, m) => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       const { error } = await supabase.from('measurements').insert({
-        athlete_id: clientId, coach_id: user.id, date: m.date, notes: m.notes || null,
+        athlete_id: clientId, coach_id: user.id, date: m.date, notes: m.notes || null, type: m.type || 'full',
         weight: m.body?.weight || null, height: m.body?.height || null, bmi: m.body?.bmi || null,
         fat_mass: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
         muscle_mass: m.body?.muscleMass || null, water: m.body?.water || null,
@@ -603,35 +648,43 @@ const addMeasurement = async (clientId, m) => {
         right_forearm: m.circ?.forearmR || null, left_forearm: m.circ?.forearmL || null,
         right_thigh: m.circ?.thighR || null, left_thigh: m.circ?.thighL || null,
         right_calf: m.circ?.calfR || null, left_calf: m.circ?.calfL || null,
+        ...photosToColumns(m.photos),
       });
-      if (error) { console.error('Errore salvataggio:', error); return; }
+      if (error) { console.error('Errore salvataggio:', error); alert('Salvataggio misurazione non riuscito, riprova.'); return; }
       const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
       if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
-    } catch (err) { console.error('Errore misurazione:', err); }
+    } catch (err) { console.error('Errore misurazione:', err); alert('Salvataggio misurazione non riuscito, riprova.'); }
   };
   const deleteMeasurement = async (clientId, mid) => {
-    await supabase.from('measurements').delete().eq('id', mid);
+    const { error } = await supabase.from('measurements').delete().eq('id', mid);
+    if (error) { console.error('Errore eliminazione misurazione:', error); alert('Eliminazione non riuscita, riprova.'); return; }
     setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: (d.measurements[clientId] || []).filter(m => m.id !== mid) } }));
   };
   const updateMeasurement = async (clientId, mid, m) => {
     try {
-      const { error } = await supabase.from('measurements').update({
-        date: m.date, notes: m.notes || null, type: m.type || 'full', 
-        weight: m.body?.weight || null, height: m.body?.height || null, bmi: m.body?.bmi || null,
-        fat_mass: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
-        muscle_mass: m.body?.muscleMass || null, water: m.body?.water || null,
-        visceral: m.body?.visceral || null, bmr: m.body?.bmr || null,
-        neck: m.circ?.neck || null, shoulders: m.circ?.shoulders || null, chest: m.circ?.chest || null,
-        waist: m.circ?.waist || null, hips: m.circ?.hips || null, abdomen: m.circ?.abdomen || null,
-        right_arm: m.circ?.bicepR || null, left_arm: m.circ?.bicepL || null,
-        right_forearm: m.circ?.forearmR || null, left_forearm: m.circ?.forearmL || null,
-        right_thigh: m.circ?.thighR || null, left_thigh: m.circ?.thighL || null,
-        right_calf: m.circ?.calfR || null, left_calf: m.circ?.calfL || null,
-      }).eq('id', mid);
-      if (error) { console.error('Errore aggiornamento:', error); return; }
+      // Il form mostra body/circ solo quando il tipo selezionato li include: se qui li scrivessimo
+      // sempre, un salvataggio con tipo 'circ' azzererebbe silenziosamente i dati 'body' già
+      // presenti in DB (e viceversa). Li includiamo nel payload solo quando il form li ha forniti.
+      const payload = { date: m.date, notes: m.notes || null, type: m.type || 'full', ...photosToColumns(m.photos) };
+      if (m.body) Object.assign(payload, {
+        weight: m.body.weight || null, height: m.body.height || null, bmi: m.body.bmi || null,
+        fat_mass: m.body.bodyFat || null, lean_mass: m.body.leanMass || null,
+        muscle_mass: m.body.muscleMass || null, water: m.body.water || null,
+        visceral: m.body.visceral || null, bmr: m.body.bmr || null,
+      });
+      if (m.circ) Object.assign(payload, {
+        neck: m.circ.neck || null, shoulders: m.circ.shoulders || null, chest: m.circ.chest || null,
+        waist: m.circ.waist || null, hips: m.circ.hips || null, abdomen: m.circ.abdomen || null,
+        right_arm: m.circ.bicepR || null, left_arm: m.circ.bicepL || null,
+        right_forearm: m.circ.forearmR || null, left_forearm: m.circ.forearmL || null,
+        right_thigh: m.circ.thighR || null, left_thigh: m.circ.thighL || null,
+        right_calf: m.circ.calfR || null, left_calf: m.circ.calfL || null,
+      });
+      const { error } = await supabase.from('measurements').update(payload).eq('id', mid);
+      if (error) { console.error('Errore aggiornamento:', error); alert('Salvataggio misurazione non riuscito, riprova.'); return; }
       const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
       if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
-    } catch (err) { console.error('Errore misurazione:', err); }
+    } catch (err) { console.error('Errore misurazione:', err); alert('Salvataggio misurazione non riuscito, riprova.'); }
   }; 
   const saveAsTemplate = async (w) => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -681,7 +734,7 @@ const addMeasurement = async (clientId, m) => {
           validity_days: t.validity_days || 30,
           frequency: t.frequency || 3,
           exercises: t.exercises || [],
-          expires_at: null,
+          expires_at: new Date(Date.now() + (t.validity_days || 30) * 86400000).toISOString(),
           updated_at: new Date().toISOString(),
         };
         const { data: row, error } = await supabase.from('workouts').insert(payload).select().single();
@@ -750,9 +803,20 @@ const saveSession = async (clientId, workoutId, session) => {
     };
     // Se la sessione ha già un UUID reale da Supabase, aggiorniamo; altrimenti inseriamo
     if (session.id && session.id.includes('-')) {
-      await supabase.from('workout_sessions').update(payload).eq('id', session.id);
+      const { error } = await supabase.from('workout_sessions').update(payload).eq('id', session.id);
+      if (error) console.error('Errore salvataggio sessione:', error);
     } else {
-      await supabase.from('workout_sessions').insert(payload);
+      const { data: row, error } = await supabase.from('workout_sessions').insert(payload).select().single();
+      if (error) { console.error('Errore salvataggio sessione:', error); return; }
+      // Sostituisce l'id locale temporaneo con l'UUID reale: senza questo, un salvataggio o
+      // un'eliminazione successivi (prima che il realtime ricarichi le sessioni) prenderebbero
+      // di nuovo il ramo "insert" invece di "update"/"delete", creando righe duplicate o
+      // lasciando nel DB una sessione che l'utente crede già cancellata.
+      setData(d => {
+        const byClient = d.sessions[clientId] || {};
+        const list = byClient[workoutId] || [];
+        return { ...d, sessions: { ...d.sessions, [clientId]: { ...byClient, [workoutId]: list.map(s => s.id === session.id ? { ...s, id: row.id } : s) } } };
+      });
     }
   } catch (err) {
     console.error('Errore salvataggio sessione:', err);
@@ -760,18 +824,23 @@ const saveSession = async (clientId, workoutId, session) => {
 };
 
 const deleteSession = async (clientId, workoutId, sessionId) => {
-  // 1) Rimuovi localmente
+  // Elimina da Supabase solo se è un id reale già sincronizzato; se fallisce, non tocchiamo
+  // lo stato locale per non far sparire dalla UI una sessione in realtà mai cancellata dal DB.
+  if (sessionId && sessionId.includes('-')) {
+    try {
+      const { error } = await supabase.from('workout_sessions').delete().eq('id', sessionId);
+      if (error) { console.error('Errore eliminazione sessione:', error); alert('Eliminazione non riuscita, riprova.'); return; }
+    } catch (err) {
+      console.error('Errore eliminazione sessione:', err);
+      alert('Eliminazione non riuscita, riprova.');
+      return;
+    }
+  }
   setData(d => {
     const byClient = d.sessions[clientId] || {};
     const list = (byClient[workoutId] || []).filter(s => s.id !== sessionId);
     return { ...d, sessions: { ...d.sessions, [clientId]: { ...byClient, [workoutId]: list } } };
   });
-  // 2) Elimina da Supabase
-  try {
-    await supabase.from('workout_sessions').delete().eq('id', sessionId);
-  } catch (err) {
-    console.error('Errore eliminazione sessione:', err);
-  }
 };
  
  
@@ -971,13 +1040,15 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
           <ClientForm
             client={currentClient}
             onSave={async (c) => {
-              updateClient(currentClient.id, c);
               if (currentClient.fromSupabase) {
-                await supabase.from('profiles').update({
-                  fase: c.fase, tipo: c.tipo, notes: c.notes || null,
+                const { error } = await supabase.from('profiles').update({
+                  name: c.name, surname: c.surname || null, birth_date: c.dob || null, gender: c.gender || null,
+                  phone: c.phone || null, fase: c.fase, tipo: c.tipo, notes: c.notes || null,
                   client_code: c.clientCode || null, check_in_enabled: !!c.checkInEnabled,
                 }).eq('id', currentClient.id);
+                if (error) { console.error('Errore salvataggio cliente:', error); alert('Salvataggio non riuscito, riprova.'); return; }
               }
+              updateClient(currentClient.id, c);
               setView({ name: 'client', clientId: currentClient.id });
             }}
             onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
@@ -991,7 +1062,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             sessions={data.sessions[currentClient.id] || {}}
             nutritionTargets={data.nutritionTargets[currentClient.id]}
             onEdit={() => setView({ name: 'editClient', clientId: currentClient.id })}
-            onDelete={() => { if (confirm(`Eliminare ${currentClient.name}?`)) { deleteClient(currentClient.id); setView({ name: 'home' }); } }}
+            onDelete={async () => { if (confirm(`Eliminare ${currentClient.name}? L'operazione è permanente e cancellerà anche le sue misurazioni e schede.`)) { await deleteClient(currentClient.id); setView({ name: 'home' }); } }}
             onNewMeasurement={() => setView({ name: 'newMeasurement', clientId: currentClient.id })}
             onDeleteMeasurement={(mid) => deleteMeasurement(currentClient.id, mid)}
             onEditMeasurement={(mid) => setView({ name: 'editMeasurement', clientId: currentClient.id, measurementId: mid })}
@@ -1809,6 +1880,7 @@ function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
     };
     const perWeek = {};
     allSessions.forEach(s => {
+      if (!s.date || isNaN(new Date(s.date).getTime())) return;
       const k = weekKey(s.date);
       const vol = (s.exerciseLogs || []).reduce((t, ex) => t + (ex.sets || []).reduce((t2, set) => t2 + (parseFloat(set.weight) || 0) * (parseFloat(set.reps) || 0), 0), 0);
       perWeek[k] = (perWeek[k] || 0) + vol;
@@ -2765,25 +2837,25 @@ function WorkoutView({ workout, sessions, onEdit, onBack, onStart, onDeleteSessi
       const modeLabel = WORKOUT_MODE_LABELS[block.mode] || '';
       const modeDesc = describeBlockConfig(block);
       const header = block.mode !== 'classic' ? `
-        <tr><td colspan="3" style="padding:6px 8px;background:#fafafa;font-size:11px;font-weight:bold;color:#dc2626;text-transform:uppercase;letter-spacing:0.05em;">${modeLabel}${modeDesc ? ' · ' + modeDesc : ''}</td></tr>
+        <tr><td colspan="3" style="padding:6px 8px;background:#fafafa;font-size:11px;font-weight:bold;color:#dc2626;text-transform:uppercase;letter-spacing:0.05em;">${escapeHtml(modeLabel)}${modeDesc ? ' · ' + escapeHtml(modeDesc) : ''}</td></tr>
       ` : '';
       const rows = block.exercises.map((e, i) => `
         <tr>
           <td style="padding:8px;border-bottom:1px solid #eee;font-weight:bold;color:#dc2626;width:30px;">${i + 1}</td>
           <td style="padding:8px;border-bottom:1px solid #eee;">
-            <div style="font-weight:bold;font-size:14px;">${e.name || '-'}</div>
-            ${e.notes ? `<div style="font-size:11px;color:#666;margin-top:2px;font-style:italic;">${e.notes}</div>` : ''}
+            <div style="font-weight:bold;font-size:14px;">${escapeHtml(e.name) || '-'}</div>
+            ${e.notes ? `<div style="font-size:11px;color:#666;margin-top:2px;font-style:italic;">${escapeHtml(e.notes)}</div>` : ''}
           </td>
           <td style="padding:8px;border-bottom:1px solid #eee;text-align:center;font-size:13px;white-space:nowrap;">
-            <strong>${e.sets || '-'}</strong> × <strong>${e.reps || '-'}</strong><br/>
-            <span style="font-size:11px;color:#666;">rec ${e.rest || '-'}</span>
+            <strong>${escapeHtml(e.sets) || '-'}</strong> × <strong>${escapeHtml(e.reps) || '-'}</strong><br/>
+            <span style="font-size:11px;color:#666;">rec ${escapeHtml(e.rest) || '-'}</span>
           </td>
         </tr>
       `).join('');
       return header + rows;
     }).join('');
     const expDate = workout.expiresAt ? new Date(workout.expiresAt).toLocaleDateString('it-IT') : '-';
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${workout.name}</title>
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(workout.name)}</title>
       <style>
         body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:30px;max-width:800px;margin:0 auto;color:#111;}
         .header{display:flex;align-items:center;gap:16px;border-bottom:3px solid #dc2626;padding-bottom:16px;margin-bottom:24px;}
@@ -2806,7 +2878,7 @@ function WorkoutView({ workout, sessions, onEdit, onBack, onStart, onDeleteSessi
           <div class="brand-sub">Alessandro Gianella</div>
         </div>
       </div>
-      <h1>${workout.name}</h1>
+      <h1>${escapeHtml(workout.name)}</h1>
       <div class="meta">
         <div class="meta-row">
           <div><strong>Validità:</strong> ${workout.validityDays || 45} giorni</div>
@@ -2814,7 +2886,7 @@ function WorkoutView({ workout, sessions, onEdit, onBack, onStart, onDeleteSessi
           <div><strong>Esercizi:</strong> ${countExercises(workout.exercises)}</div>
         </div>
       </div>
-      ${workout.description ? `<div class="desc">${workout.description}</div>` : ''}
+      ${workout.description ? `<div class="desc">${escapeHtml(workout.description)}</div>` : ''}
       <table>
         <thead><tr><th>#</th><th>Esercizio</th><th style="text-align:center;">Serie × Rip.</th></tr></thead>
         <tbody>${exHtml}</tbody>

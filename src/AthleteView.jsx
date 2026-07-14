@@ -869,7 +869,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
       {/* Bottom action bar */}
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 65, background: 'rgba(9,9,11,0.95)', backdropFilter: 'blur(16px)', borderTop: '1px solid #27272a', padding: '12px 16px' }}>
         <div style={{ display: 'flex', gap: '8px', maxWidth: '600px', margin: '0 auto' }}>
-          <button onClick={onCancel} style={{ flex: 1, padding: '14px', borderRadius: '12px', border: '1px solid #27272a', background: 'none', color: 'white', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>Annulla</button>
+          <button onClick={() => { if (doneSets === 0 || window.confirm(`Annullare l'allenamento? ${doneSets} serie già segnate andranno perse.`)) onCancel(); }} style={{ flex: 1, padding: '14px', borderRadius: '12px', border: '1px solid #27272a', background: 'none', color: 'white', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>Annulla</button>
             <button onClick={finish} disabled={isSaving} style={{ flex: 2, padding: '14px', borderRadius: '12px', border: 'none', background: isSaving ? '#7f1d1d' : '#ef4444', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: isSaving ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 4px 16px rgba(239,68,68,0.3)', opacity: isSaving ? 0.7 : 1 }}> 
             <Save size={16} /> {isSaving ? 'Salvataggio...' : 'Termina e salva'}
           </button>
@@ -926,6 +926,7 @@ function AthleteWorkouts({ athleteId, onClose }) {
 
   const saveSession = async (workoutId, session) => {
     // Salva su Supabase
+    let saveError = null;
     try {
       const { error } = await supabase.from('workout_sessions').insert({
         athlete_id: athleteId,
@@ -934,11 +935,15 @@ function AthleteWorkouts({ athleteId, onClose }) {
         duration_minutes: session.durationSec ? Math.round(session.durationSec / 60) : null,
         exercises_data: session.exerciseLogs || [],
       });
-      if (error) console.error('Errore salvataggio sessione:', error);
+      saveError = error;
     } catch (err) {
-      console.error('Errore salvataggio sessione:', err);
+      saveError = err;
     }
-    // Aggiorna stato locale
+    if (saveError) {
+      console.error('Errore salvataggio sessione:', saveError);
+      alert('Attenzione: la sessione non è stata salvata sul server (controlla la connessione). Il coach potrebbe non vederla.');
+    }
+    // Aggiorna stato locale (anche in caso di errore, per non far perdere all'atleta il riepilogo appena fatto)
     setSessions(prev => {
       const list = prev[workoutId] || [];
       return { ...prev, [workoutId]: [...list, session] };
@@ -1159,7 +1164,11 @@ function AthleteChat({ athleteId, onClose }) {
     setSending(true);
     setDraft('');
     const { error } = await supabase.from('messages').insert({ athlete_id: athleteId, from_role: 'athlete', text, read: false });
-    if (error) console.error('Errore invio messaggio:', error);
+    if (error) {
+      console.error('Errore invio messaggio:', error);
+      setDraft(text); // ripristina il testo: non è stato davvero inviato, l'utente non deve perderlo
+      alert('Messaggio non inviato, riprova.');
+    }
     setSending(false);
   };
 

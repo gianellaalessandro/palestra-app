@@ -585,14 +585,20 @@ export default function DietTracker({ userId, coachId, onClose }) {
     if (!coachId) { setCoachFoods([]); return; }
     supabase.from('foods').select('*').eq('coach_id', coachId).then(({ data, error }) => {
       if (error) { console.error('Errore caricamento alimenti del coach:', error); return; }
-      setCoachFoods((data || []).map(row => ({
-        n: row.name + (row.brand ? ` (${row.brand})` : ''),
-        kcal: Number(row.kcal) || 0,
-        p: Number(row.protein) || 0,
-        c: Number(row.carbs) || 0,
-        f: Number(row.fats) || 0,
-        fromCoach: true,
-      })));
+      setCoachFoods((data || []).map(row => {
+        // I valori del coach sono "per porzione" (kcal/serving_size, es. 110kcal/30g scoop),
+        // ma il calcolo della porzione più sotto (preview) assume sempre valori per 100g,
+        // come FOODS locale e i risultati Open Food Facts: normalizziamo qui una volta sola.
+        const factor = 100 / (Number(row.serving_size) || 100);
+        return {
+          n: row.name + (row.brand ? ` (${row.brand})` : ''),
+          kcal: (Number(row.kcal) || 0) * factor,
+          p: (Number(row.protein) || 0) * factor,
+          c: (Number(row.carbs) || 0) * factor,
+          f: (Number(row.fats) || 0) * factor,
+          fromCoach: true,
+        };
+      }));
     });
   }, [coachId]);
 
