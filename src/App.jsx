@@ -6,7 +6,7 @@ import {
   Utensils, Pill, Target, Settings, ChevronLeft, Copy,
   MessageCircle, Check, Heart, Send, Bell, Smile, Frown, Meh
 } from 'lucide-react';
- import { LineChart, Line, BarChart, Bar as RechartsBar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+ import { LineChart, Line, BarChart, Bar as RechartsBar, ComposedChart, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { supabase } from './supabase';
 const WorkoutBuilderForm = lazy(() => import('./WorkoutBuilder.jsx'));
 const CoachAnalytics = lazy(() => import('./CoachAnalytics.jsx'));
@@ -3589,21 +3589,65 @@ function todayStr() {
   return local.toISOString().slice(0, 10);
 }
 
+function addDaysStr(s, n) {
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + n);
+  const local = new Date(dt.getTime() - dt.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 10);
+}
+
+function diffDaysStr(a, b) {
+  const [ay, am, ad] = a.split('-').map(Number);
+  const [by, bm, bd] = b.split('-').map(Number);
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000);
+}
+
+function fmtEntryTime(iso) {
+  try { return new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
+}
+
+const NUTRITION_PERIODS = [
+  { id: 'day', label: 'Giorno' },
+  { id: '7d', label: '7 giorni' },
+  { id: '30d', label: '30 giorni' },
+  { id: '3m', label: '3 mesi' },
+  { id: 'custom', label: 'Personalizz.' },
+];
+
 function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
-  const [period, setPeriod] = useState('day'); // day | week | month
+  const [period, setPeriod] = useState('day');
   const [date, setDate] = useState(todayStr());
+  const [customRange, setCustomRange] = useState(() => ({ start: addDaysStr(todayStr(), -13), end: todayStr() }));
   const [targetsEditor, setTargetsEditor] = useState(false);
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  // Range effettivamente mostrato + range del periodo immediatamente precedente di pari durata
+  // (serve al confronto "vs periodo precedente" nel report). fetchSince copre entrambi.
+  const { rangeStart, rangeEnd, prevStart, prevEnd, fetchSince } = useMemo(() => {
+    const today = todayStr();
+    let start, end;
+    if (period === '7d') { start = addDaysStr(today, -6); end = today; }
+    else if (period === '30d') { start = addDaysStr(today, -29); end = today; }
+    else if (period === '3m') { start = addDaysStr(today, -89); end = today; }
+    else if (period === 'custom') {
+      end = customRange.end > today ? today : customRange.end;
+      start = customRange.start > end ? end : customRange.start;
+    } else { start = end = date; }
+    const rangeDays = diffDaysStr(start, end) + 1;
+    const pEnd = addDaysStr(start, -1);
+    const pStart = addDaysStr(pEnd, -(rangeDays - 1));
+    const since = period === 'day' ? addDaysStr(date, -1) : pStart;
+    return { rangeStart: start, rangeEnd: end, prevStart: pStart, prevEnd: pEnd, fetchSince: since };
+  }, [period, date, customRange]);
+
   useEffect(() => {
     const loadLog = async () => {
       setLoading(true);
-      const since = new Date();
-      since.setDate(since.getDate() - 30);
       const { data, error } = await supabase.from('food_log').select('*')
         .eq('user_id', clientId)
-        .gte('log_date', since.toISOString().slice(0, 10))
+        .gte('log_date', fetchSince)
         .order('created_at', { ascending: true });
       if (error) console.error('Errore caricamento diario alimentare:', error);
       setRows(data || []);
@@ -3616,12 +3660,13 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'food_log', filter: `user_id=eq.${clientId}` }, loadLog)
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [clientId]);
+  }, [clientId, fetchSince]);
 
   const dayEntries = rows.filter(r => r.log_date === date);
   const totals = dayEntries.reduce((acc, e) => ({
-    kcal: acc.kcal + Number(e.kcal), p: acc.p + Number(e.protein), c: acc.c + Number(e.carbs), f: acc.f + Number(e.fat),
-  }), { kcal: 0, p: 0, c: 0, f: 0 });
+    kcal: acc.kcal + Number(e.kcal || 0), p: acc.p + Number(e.protein || 0), c: acc.c + Number(e.carbs || 0), f: acc.f + Number(e.fat || 0),
+    sugars: acc.sugars + Number(e.sugars || 0), fiber: acc.fiber + Number(e.fiber || 0),
+  }), { kcal: 0, p: 0, c: 0, f: 0, sugars: 0, fiber: 0 });
 
   const shiftDate = (days) => {
     const d = new Date(date);
@@ -3634,21 +3679,26 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
   return (
     <div className="space-y-4">
       {/* Period selector */}
-      <div className="flex gap-1 bg-zinc-900 p-1 rounded-xl">
-        {[
-          { id: 'day', label: 'Giorno' },
-          { id: 'week', label: 'Settimana' },
-          { id: 'month', label: 'Mese' },
-        ].map(o => (
+      <div className="grid grid-cols-5 gap-1 bg-zinc-900 p-1 rounded-xl">
+        {NUTRITION_PERIODS.map(o => (
           <button
             key={o.id}
             onClick={() => setPeriod(o.id)}
-            className={`flex-1 py-2 rounded-lg text-xs font-bold transition ${period === o.id ? 'bg-zinc-950 text-red-500' : 'text-zinc-400'}`}
+            className={`py-2 rounded-lg text-[10px] font-bold transition ${period === o.id ? 'bg-zinc-950 text-red-500' : 'text-zinc-400'}`}
           >
             {o.label}
           </button>
         ))}
       </div>
+
+      {period === 'custom' && (
+        <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-xl p-2">
+          <Calendar className="w-4 h-4 text-zinc-500 shrink-0 ml-1" />
+          <input type="date" value={customRange.start} max={customRange.end} onChange={e => setCustomRange(r => ({ ...r, start: e.target.value }))} className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-white" />
+          <span className="text-zinc-600 text-xs">→</span>
+          <input type="date" value={customRange.end} min={customRange.start} max={todayStr()} onChange={e => setCustomRange(r => ({ ...r, end: e.target.value }))} className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-white" />
+        </div>
+      )}
 
       {period === 'day' && (
         <DayView
@@ -3657,8 +3707,14 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
           setTargetsEditor={setTargetsEditor}
         />
       )}
-      {period === 'week' && <PeriodReport rows={rows} targets={t} days={7} title="Ultimi 7 giorni" />}
-      {period === 'month' && <PeriodReport rows={rows} targets={t} days={30} title="Ultimi 30 giorni" />}
+      {period !== 'day' && (
+        <PeriodReport
+          rows={rows} targets={t} loading={loading}
+          startDate={rangeStart} endDate={rangeEnd}
+          prevStart={prevStart} prevEnd={prevEnd}
+          title={NUTRITION_PERIODS.find(p => p.id === period)?.label || ''}
+        />
+      )}
 
       <button onClick={onManageFoods} className="w-full py-3 rounded-xl border border-zinc-800 text-zinc-300 text-sm flex items-center justify-center gap-2">
         <Settings className="w-4 h-4 text-red-500" /> Gestisci libreria alimenti e integratori
@@ -3677,6 +3733,7 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
 
 // ---------- DAY VIEW (extracted from old NutritionTab) ----------
 function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEditor }) {
+  const kcalPct = t.kcal ? Math.round((totals.kcal / t.kcal) * 100) : null;
   return (
     <>
       {/* Date navigator */}
@@ -3700,6 +3757,11 @@ function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEd
               {Math.round(totals.kcal)}
               {t.kcal && <span className="text-zinc-500 text-lg ml-1">/ {t.kcal}</span>}
             </div>
+            {kcalPct != null && (
+              <div className={`text-[11px] font-bold mt-0.5 ${kcalPct > 110 ? 'text-amber-400' : kcalPct >= 90 ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                {kcalPct}% dell'obiettivo giornaliero
+              </div>
+            )}
           </div>
           <button onClick={() => setTargetsEditor(true)} className="p-2 rounded-lg hover:bg-zinc-800 text-zinc-400">
             <Target className="w-4 h-4" />
@@ -3710,6 +3772,10 @@ function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEd
           <MacroBar label="Proteine" value={totals.p} target={t.p} color="bg-blue-400" />
           <MacroBar label="Carboidrati" value={totals.c} target={t.c} color="bg-amber-400" />
           <MacroBar label="Grassi" value={totals.f} target={t.f} color="bg-emerald-400" />
+        </div>
+        <div className="flex gap-4 mt-3 pt-3 border-t border-zinc-800 text-[11px] text-zinc-500">
+          <span>Zuccheri <span className="text-zinc-300 font-semibold">{Math.round(totals.sugars)}g</span></span>
+          <span>Fibre <span className="text-zinc-300 font-semibold">{Math.round(totals.fiber)}g</span></span>
         </div>
       </div>
 
@@ -3724,14 +3790,28 @@ function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEd
           <div className="px-4 py-6 text-center text-xs text-zinc-600 italic">Nessun alimento registrato in questo giorno</div>
         ) : (
           <div className="divide-y divide-zinc-800">
-            {dayEntries.map(e => (
-              <div key={e.id} className="px-4 py-2.5">
-                <div className="text-sm truncate">{e.food_name}</div>
-                <div className="text-[10px] text-zinc-500">
-                  {Math.round(e.kcal)} kcal · P {Number(e.protein).toFixed(1)} · C {Number(e.carbs).toFixed(1)} · G {Number(e.fat).toFixed(1)}
+            {dayEntries.map(e => {
+              const sodiumMg = e.salt != null ? Math.round(Number(e.salt) * 400) : null;
+              return (
+                <div key={e.id} className="px-4 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-sm truncate">{e.food_name}</div>
+                    <div className="text-[10px] text-zinc-500 shrink-0 flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> {fmtEntryTime(e.created_at)}
+                    </div>
+                  </div>
+                  <div className="text-[10px] text-zinc-500 mt-0.5">
+                    {Math.round(e.kcal)} kcal · P {Number(e.protein).toFixed(1)} · C {Number(e.carbs).toFixed(1)}
+                    {e.sugars != null && ` (zucch. ${Number(e.sugars).toFixed(1)})`} · G {Number(e.fat).toFixed(1)}
+                    {e.saturated_fat != null && ` (sat. ${Number(e.saturated_fat).toFixed(1)})`}
+                    {e.fiber != null && ` · Fibre ${Number(e.fiber).toFixed(1)}`}
+                    {sodiumMg != null && ` · Sodio ${sodiumMg}mg`}
+                    {e.grams > 0 && ` · ${e.grams}g`}
+                  </div>
+                  {e.note && <div className="text-[11px] text-sky-400 mt-1 italic">📝 {e.note}</div>}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -3739,59 +3819,57 @@ function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEd
   );
 }
 
-// ---------- PERIOD REPORT (week / month) ----------
-function PeriodReport({ rows, targets, days, title }) {
-  const data = useMemo(() => {
+// ---------- PERIOD REPORT (7gg / 30gg / 3 mesi / personalizzato) ----------
+function PeriodReport({ rows, targets, startDate, endDate, prevStart, prevEnd, title, loading }) {
+  const rangeDays = diffDaysStr(startDate, endDate) + 1;
+  const useWeekdayLabels = rangeDays <= 7;
+
+  const buildSeries = (from, to) => {
     const result = [];
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      // toISOString() converte in UTC: per un fuso avanti su UTC (Italia) la mezzanotte locale
-      // ricade ancora nel giorno UTC precedente, sfasando sistematicamente ogni chiave di un
-      // giorno (mai "oggi" nel report, dati abbinati al giorno sbagliato). Si compensa l'offset.
-      const key = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const n = diffDaysStr(from, to) + 1;
+    for (let i = 0; i < n; i++) {
+      const key = addDaysStr(from, i);
       const entries = rows.filter(r => r.log_date === key);
       const totals = entries.reduce((acc, e) => ({
-        kcal: acc.kcal + Number(e.kcal), p: acc.p + Number(e.protein), c: acc.c + Number(e.carbs), f: acc.f + Number(e.fat),
-      }), { kcal: 0, p: 0, c: 0, f: 0 });
+        kcal: acc.kcal + Number(e.kcal || 0), p: acc.p + Number(e.protein || 0), c: acc.c + Number(e.carbs || 0), f: acc.f + Number(e.fat || 0),
+        sugars: acc.sugars + Number(e.sugars || 0), fiber: acc.fiber + Number(e.fiber || 0),
+      }), { kcal: 0, p: 0, c: 0, f: 0, sugars: 0, fiber: 0 });
       result.push({
         date: key,
-        short: d.toLocaleDateString('it-IT', days <= 7 ? { weekday: 'short' } : { day: '2-digit', month: '2-digit' }),
-        kcal: Math.round(totals.kcal),
-        p: Math.round(totals.p),
-        c: Math.round(totals.c),
-        f: Math.round(totals.f),
+        short: new Date(key).toLocaleDateString('it-IT', useWeekdayLabels ? { weekday: 'short' } : { day: '2-digit', month: '2-digit' }),
+        kcal: Math.round(totals.kcal), p: Math.round(totals.p), c: Math.round(totals.c), f: Math.round(totals.f),
+        sugars: Math.round(totals.sugars), fiber: Math.round(totals.fiber),
         hasData: entries.length > 0,
       });
     }
     return result;
-  }, [rows, days]);
+  };
+
+  const data = useMemo(() => buildSeries(startDate, endDate), [rows, startDate, endDate]);
+  const prevData = useMemo(() => buildSeries(prevStart, prevEnd), [rows, prevStart, prevEnd]);
 
   const daysWithData = data.filter(d => d.hasData);
-  const avg = daysWithData.length > 0 ? {
-    kcal: Math.round(daysWithData.reduce((a, d) => a + d.kcal, 0) / daysWithData.length),
-    p: Math.round(daysWithData.reduce((a, d) => a + d.p, 0) / daysWithData.length),
-    c: Math.round(daysWithData.reduce((a, d) => a + d.c, 0) / daysWithData.length),
-    f: Math.round(daysWithData.reduce((a, d) => a + d.f, 0) / daysWithData.length),
-  } : { kcal: 0, p: 0, c: 0, f: 0 };
+  const avgOf = (list, key) => list.length > 0 ? Math.round(list.reduce((a, d) => a + d[key], 0) / list.length) : 0;
+  const avg = { kcal: avgOf(daysWithData, 'kcal'), p: avgOf(daysWithData, 'p'), c: avgOf(daysWithData, 'c'), f: avgOf(daysWithData, 'f'), sugars: avgOf(daysWithData, 'sugars'), fiber: avgOf(daysWithData, 'fiber') };
 
   const tot = {
-    kcal: daysWithData.reduce((a, d) => a + d.kcal, 0),
     p: daysWithData.reduce((a, d) => a + d.p, 0),
     c: daysWithData.reduce((a, d) => a + d.c, 0),
     f: daysWithData.reduce((a, d) => a + d.f, 0),
   };
 
-  // Adherence: % giorni in cui il cliente ha registrato vs target
-  const adherence = daysWithData.length / days * 100;
-  const onTargetDays = targets.kcal ? daysWithData.filter(d => Math.abs(d.kcal - targets.kcal) / targets.kcal < 0.1).length : 0;
+  // Aderenza: % giorni in cui il cliente ha registrato qualcosa
+  const adherence = daysWithData.length / data.length * 100;
 
-  // Best and worst day
+  // Giorno con più/meno calorie
   const sortedByKcal = [...daysWithData].sort((a, b) => b.kcal - a.kcal);
   const maxDay = sortedByKcal[0];
   const minDay = sortedByKcal[sortedByKcal.length - 1];
+
+  // Andamento vs periodo precedente di pari durata
+  const prevDaysWithData = prevData.filter(d => d.hasData);
+  const prevAvgKcal = avgOf(prevDaysWithData, 'kcal');
+  const trendPct = prevAvgKcal > 0 && avg.kcal > 0 ? Math.round(((avg.kcal - prevAvgKcal) / prevAvgKcal) * 100) : null;
 
   return (
     <div className="space-y-4">
@@ -3800,8 +3878,14 @@ function PeriodReport({ rows, targets, days, title }) {
         <h2 style={{ fontFamily: styles.fontHeading, fontSize: '30px', lineHeight: 1 }} className="text-white">
           {title.toUpperCase()}
         </h2>
-        <div className="text-xs text-zinc-500 mt-1">
-          {daysWithData.length}/{days} giorni registrati · {Math.round(adherence)}% aderenza
+        <div className="text-xs text-zinc-500 mt-1 flex items-center flex-wrap gap-x-2">
+          <span>{daysWithData.length}/{data.length} giorni registrati · {Math.round(adherence)}% aderenza</span>
+          {trendPct != null && (
+            <span className={`inline-flex items-center gap-0.5 font-bold ${trendPct > 0 ? 'text-amber-400' : trendPct < 0 ? 'text-emerald-400' : 'text-zinc-500'}`}>
+              {trendPct > 0 ? <TrendingUp className="w-3 h-3" /> : trendPct < 0 ? <TrendingDown className="w-3 h-3" /> : null}
+              {trendPct > 0 ? '+' : ''}{trendPct}% vs periodo precedente
+            </span>
+          )}
         </div>
       </div>
 
@@ -3826,33 +3910,45 @@ function PeriodReport({ rows, targets, days, title }) {
         )}
       </div>
 
-      {/* Daily calories chart */}
+      {/* Grafico multi-metrica: calorie (barre) + proteine/carbo/grassi (linee) */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
         <div className="flex items-center justify-between mb-3">
           <div className="text-xs uppercase tracking-wider text-white font-bold flex items-center gap-1.5">
-            <BarChart3 className="w-3 h-3 text-red-500" /> Calorie per giorno
+            <BarChart3 className="w-3 h-3 text-red-500" /> Andamento {useWeekdayLabels ? '(Lun-Dom)' : ''}
           </div>
         </div>
-        <ResponsiveContainer width="100%" height={160}>
-          <LineChart data={data}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-            <XAxis dataKey="short" stroke="#71717a" fontSize={10} />
-            <YAxis stroke="#71717a" fontSize={10} />
-            <Tooltip contentStyle={{ background: '#18181b', border: '1px solid #3f3f46', borderRadius: 8, fontSize: 12 }} />
-            <Line type="monotone" dataKey="kcal" stroke="#ef4444" strokeWidth={2.5} dot={{ r: 3, fill: '#ef4444' }} />
-            {targets.kcal && <Line type="monotone" dataKey={() => targets.kcal} stroke="#71717a" strokeDasharray="4 4" strokeWidth={1.5} dot={false} legendType="none" />}
-          </LineChart>
-        </ResponsiveContainer>
-        <div className="text-[10px] text-zinc-500 text-center mt-1">La linea grigia è il tuo target</div>
+        {loading ? (
+          <div className="text-center py-14 text-xs text-zinc-500">Caricamento...</div>
+        ) : (
+          <ResponsiveContainer width="100%" height={220}>
+            <ComposedChart data={data}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
+              <XAxis dataKey="short" stroke="#71717a" fontSize={10} />
+              <YAxis yAxisId="left" stroke="#ef4444" fontSize={10} width={36} />
+              <YAxis yAxisId="right" orientation="right" stroke="#71717a" fontSize={10} width={30} />
+              <Tooltip contentStyle={{ background: '#18181b', border: '1px solid #3f3f46', borderRadius: 8, fontSize: 12 }} />
+              <Legend wrapperStyle={{ fontSize: 11 }} />
+              <RechartsBar yAxisId="left" dataKey="kcal" name="Calorie" fill="#ef4444" radius={[3, 3, 0, 0]} />
+              <Line yAxisId="right" type="monotone" dataKey="p" name="Proteine (g)" stroke="#60a5fa" strokeWidth={2} dot={{ r: 2 }} />
+              <Line yAxisId="right" type="monotone" dataKey="c" name="Carboidrati (g)" stroke="#fbbf24" strokeWidth={2} dot={{ r: 2 }} />
+              <Line yAxisId="right" type="monotone" dataKey="f" name="Grassi (g)" stroke="#34d399" strokeWidth={2} dot={{ r: 2 }} />
+              {targets.kcal && <Line yAxisId="left" type="monotone" dataKey={() => targets.kcal} name="Obiettivo kcal" stroke="#71717a" strokeDasharray="4 4" strokeWidth={1.5} dot={false} />}
+            </ComposedChart>
+          </ResponsiveContainer>
+        )}
       </div>
 
       {/* Macros average */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-        <div className="text-xs uppercase tracking-wider text-white font-bold mb-3">Macro medi giornalieri</div>
+        <div className="text-xs uppercase tracking-wider text-white font-bold mb-3">Valori medi giornalieri</div>
         <div className="grid grid-cols-3 gap-2">
           <MacroBar label="Proteine" value={avg.p} target={targets.p} color="bg-blue-400" />
           <MacroBar label="Carboidrati" value={avg.c} target={targets.c} color="bg-amber-400" />
           <MacroBar label="Grassi" value={avg.f} target={targets.f} color="bg-emerald-400" />
+        </div>
+        <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-zinc-800 text-[11px] text-zinc-500">
+          <span>Zuccheri medi <span className="text-zinc-300 font-semibold">{avg.sugars}g</span></span>
+          <span>Fibre medie <span className="text-zinc-300 font-semibold">{avg.fiber}g</span></span>
         </div>
         <div className="grid grid-cols-3 gap-2 mt-3 text-center text-[10px] text-zinc-500">
           <div>Tot. {tot.p}g</div>
@@ -3866,14 +3962,14 @@ function PeriodReport({ rows, targets, days, title }) {
         <div className="grid grid-cols-2 gap-2">
           <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
             <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
-              <TrendingUp className="w-3 h-3 text-amber-400" /> Picco massimo
+              <TrendingUp className="w-3 h-3 text-amber-400" /> Giorno con più calorie
             </div>
             <div className="text-xl font-bold text-white mt-1 tabular-nums">{maxDay.kcal} kcal</div>
             <div className="text-[10px] text-zinc-500">{maxDay.short}</div>
           </div>
           <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
             <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold flex items-center gap-1">
-              <TrendingUp className="w-3 h-3 text-sky-400 -scale-y-100" /> Picco minimo
+              <TrendingDown className="w-3 h-3 text-sky-400" /> Giorno con meno calorie
             </div>
             <div className="text-xl font-bold text-white mt-1 tabular-nums">{minDay.kcal} kcal</div>
             <div className="text-[10px] text-zinc-500">{minDay.short}</div>

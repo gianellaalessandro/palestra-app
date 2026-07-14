@@ -970,6 +970,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(null);
   const [grams, setGrams] = useState('');
+  const [note, setNote] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showCustom, setShowCustom] = useState(false);
@@ -1314,8 +1315,9 @@ export default function DietTracker({ userId, coachId, onClose }) {
       user_id: userId, log_date: date, food_name: selected.n + (grams ? ' (' + grams + 'g)' : ''),
       grams: parseFloat(grams) || 0, kcal: preview.kcal, protein: preview.p, carbs: preview.c, fat: preview.f,
       sugars: preview.sugars ?? null, saturated_fat: preview.sat ?? null, fiber: preview.fiber ?? null, salt: preview.salt ?? null,
+      note: note.trim() || null,
     });
-    setSelected(null); setGrams(''); setQuery(''); setSaving(false);
+    setSelected(null); setGrams(''); setQuery(''); setNote(''); setSaving(false);
     loadEntries(); loadHistory();
   };
 
@@ -1328,9 +1330,10 @@ export default function DietTracker({ userId, coachId, onClose }) {
       protein: Math.max(0, parseFloat(custom.p) || 0),
       carbs: Math.max(0, parseFloat(custom.c) || 0),
       fat: Math.max(0, parseFloat(custom.f) || 0),
+      note: note.trim() || null,
     });
     setCustom({ name: '', kcal: '', p: '', c: '', f: '' });
-    setShowCustom(false); setSaving(false);
+    setShowCustom(false); setNote(''); setSaving(false);
     loadEntries(); loadHistory();
   };
 
@@ -1525,8 +1528,9 @@ export default function DietTracker({ userId, coachId, onClose }) {
                   <span style={{ fontSize: '13px', color: '#a1a1aa' }}>g</span>
                 </div>
                 <NutritionTable food={selected} portion={preview} />
-                <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
-                  <button onClick={() => { setSelected(null); setGrams(''); setQuery(''); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
+                <input value={note} onChange={e => setNote(e.target.value)} placeholder="Nota per il coach (opzionale)" style={{ ...inputStyle, marginTop: '12px' }} />
+                <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
+                  <button onClick={() => { setSelected(null); setGrams(''); setQuery(''); setNote(''); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
                   <button onClick={addEntry} disabled={!preview || saving} style={{ flex: 2, padding: '10px', background: '#ef4444', border: 'none', borderRadius: '8px', color: 'white', fontSize: '13px', fontWeight: 'bold', cursor: 'pointer', opacity: (!preview || saving) ? 0.4 : 1 }}>Aggiungi</button>
                 </div>
               </div>
@@ -1550,8 +1554,9 @@ export default function DietTracker({ userId, coachId, onClose }) {
                 <input type="number" min="0" value={custom.c} onChange={e => setCustom({ ...custom, c: e.target.value })} placeholder="Carbo g" style={inputStyle} />
                 <input type="number" min="0" value={custom.f} onChange={e => setCustom({ ...custom, f: e.target.value })} placeholder="Grassi g" style={inputStyle} />
               </div>
+              <input value={note} onChange={e => setNote(e.target.value)} placeholder="Nota per il coach (opzionale)" style={inputStyle} />
               <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-                <button onClick={() => { setShowCustom(false); setCustom({ name: '', kcal: '', p: '', c: '', f: '' }); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
+                <button onClick={() => { setShowCustom(false); setCustom({ name: '', kcal: '', p: '', c: '', f: '' }); setNote(''); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
                 <button onClick={addCustom} disabled={saving} style={{ flex: 2, padding: '10px', background: '#ef4444', border: 'none', borderRadius: '8px', color: 'white', fontSize: '13px', fontWeight: 'bold', cursor: 'pointer', opacity: saving ? 0.4 : 1 }}>Aggiungi</button>
               </div>
             </div>
@@ -1582,6 +1587,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
                       {[e.sugars != null && `zuccheri ${e.sugars}g`, e.saturated_fat != null && `saturi ${e.saturated_fat}g`, e.fiber != null && `fibre ${e.fiber}g`, e.salt != null && `sale ${e.salt}g`].filter(Boolean).join(' · ')}
                     </div>
                   )}
+                  {e.note && <div style={{ fontSize: '11px', color: '#93c5fd', marginTop: '3px', fontStyle: 'italic' }}>📝 {e.note}</div>}
                 </div>
                 <button onClick={() => deleteEntry(e.id)} style={{ background: '#27272a', border: 'none', borderRadius: '6px', color: '#fca5a5', fontSize: '14px', cursor: 'pointer', padding: '6px 10px', flexShrink: 0 }}>🗑</button>
               </div>

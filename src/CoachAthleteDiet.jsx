@@ -12,6 +12,10 @@ function fmtDate(s) {
   return `${d}/${m}/${y}`;
 }
 
+function fmtTime(iso) {
+  try { return new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
+}
+
 function addDays(s, n) {
   const [y, m, d] = s.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
@@ -58,7 +62,9 @@ export default function CoachAthleteDiet({ athleteId, athleteName, onClose }) {
     p: a.p + Number(e.protein),
     c: a.c + Number(e.carbs),
     f: a.f + Number(e.fat),
-  }), { kcal: 0, p: 0, c: 0, f: 0 }), [entries]);
+    sugars: a.sugars + Number(e.sugars || 0),
+    fiber: a.fiber + Number(e.fiber || 0),
+  }), { kcal: 0, p: 0, c: 0, f: 0, sugars: 0, fiber: 0 }), [entries]);
 
   const macro = (label, val, color) => (
     <div style={{ flex: 1, textAlign: 'center' }}>
@@ -100,6 +106,10 @@ export default function CoachAthleteDiet({ athleteId, athleteName, onClose }) {
             {macro('Carboidrati', totals.c, '#3b82f6')}
             {macro('Grassi', totals.f, '#f59e0b')}
           </div>
+          <div style={{ display: 'flex', gap: '10px', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.08)', fontSize: '10px', color: '#a1a1aa', justifyContent: 'center' }}>
+            <span>Zuccheri {Math.round(totals.sugars)}g</span>
+            <span>Fibre {Math.round(totals.fiber)}g</span>
+          </div>
         </div>
 
         <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', marginBottom: '10px', fontWeight: 'bold' }}>
@@ -111,17 +121,29 @@ export default function CoachAthleteDiet({ athleteId, athleteName, onClose }) {
           <div style={{ color: '#71717a', fontSize: '13px', textAlign: 'center', padding: '20px' }}>Nessun alimento registrato in questo giorno.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {entries.map(e => (
-              <div key={e.id} style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '10px', padding: '12px' }}>
-                <div style={{ fontSize: '14px', fontWeight: '600', marginBottom: '3px' }}>{e.food_name}</div>
-                <div style={{ fontSize: '11px', display: 'flex', gap: '8px' }}>
-                  <span style={{ color: '#ef4444' }}>{Math.round(e.kcal)} kcal</span>
-                  <span style={{ color: '#ef4444' }}>P{e.protein}</span>
-                  <span style={{ color: '#3b82f6' }}>C{e.carbs}</span>
-                  <span style={{ color: '#f59e0b' }}>G{e.fat}</span>
+            {entries.map(e => {
+              const sodiumMg = e.salt != null ? Math.round(Number(e.salt) * 400) : null;
+              return (
+                <div key={e.id} style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '10px', padding: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
+                    <div style={{ fontSize: '14px', fontWeight: '600', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.food_name}</div>
+                    <div style={{ fontSize: '10px', color: '#71717a', flexShrink: 0 }}>{fmtTime(e.created_at)}</div>
+                  </div>
+                  <div style={{ fontSize: '11px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ color: '#ef4444' }}>{Math.round(e.kcal)} kcal</span>
+                    <span style={{ color: '#ef4444' }}>P{e.protein}</span>
+                    <span style={{ color: '#3b82f6' }}>C{e.carbs}</span>
+                    <span style={{ color: '#f59e0b' }}>G{e.fat}</span>
+                  </div>
+                  {(e.sugars != null || e.saturated_fat != null || e.fiber != null || sodiumMg != null) && (
+                    <div style={{ fontSize: '10px', color: '#52525b', marginTop: '2px' }}>
+                      {[e.sugars != null && `zuccheri ${e.sugars}g`, e.saturated_fat != null && `saturi ${e.saturated_fat}g`, e.fiber != null && `fibre ${e.fiber}g`, sodiumMg != null && `sodio ${sodiumMg}mg`].filter(Boolean).join(' · ')}
+                    </div>
+                  )}
+                  {e.note && <div style={{ fontSize: '11px', color: '#93c5fd', marginTop: '3px', fontStyle: 'italic' }}>📝 {e.note}</div>}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
         <div style={{ height: '40px' }} />
