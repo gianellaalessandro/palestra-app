@@ -985,6 +985,17 @@ function AthleteWorkouts({ athleteId, onClose }) {
     setActiveWorkout(null);
   };
 
+  // Esercizi appiattiti per scheda (compatibile col vecchio formato piatto e col nuovo a blocchi)
+  // Deve stare PRIMA del return anticipato qui sotto: un hook chiamato solo quando activeWorkout
+  // è vuoto (e saltato quando l'atleta avvia un allenamento) rompe l'ordine degli hook di React
+  // e fa crashare l'intero componente ("Rendered fewer hooks than expected", errore React #300) —
+  // esattamente il crash segnalato da un cliente proprio nell'avviare un allenamento.
+  const flatExercisesByWorkout = useMemo(() => {
+    const map = {};
+    workouts.forEach(w => { map[w.id] = normalizeToBlocks(w.exercises).flatMap(b => b.exercises || []); });
+    return map;
+  }, [workouts]);
+
   // Se c'è un allenamento attivo, mostra WorkoutSession a tutto schermo
   if (activeWorkout) {
     return (
@@ -998,13 +1009,6 @@ function AthleteWorkouts({ athleteId, onClose }) {
   }
 
   const fmtDate = (d) => { if (!d) return ''; try { return new Date(d).toLocaleDateString('it-IT', { day: '2-digit', month: 'short' }); } catch { return d; } };
-
-  // Esercizi appiattiti per scheda (compatibile col vecchio formato piatto e col nuovo a blocchi)
-  const flatExercisesByWorkout = useMemo(() => {
-    const map = {};
-    workouts.forEach(w => { map[w.id] = normalizeToBlocks(w.exercises).flatMap(b => b.exercises || []); });
-    return map;
-  }, [workouts]);
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#09090b', color: 'white', fontFamily: 'Manrope, sans-serif', zIndex: 50, overflowY: 'auto', paddingBottom: '60px' }}>
