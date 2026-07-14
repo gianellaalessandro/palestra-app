@@ -491,10 +491,7 @@ useEffect(() => {
     return () => { supabase.removeChannel(channel); };
   }, []);
 
-  useEffect(() => {
-  if (view.name !== 'client' || !view.clientId) return;
-    }, []);
-    // ---- REALTIME: aggiornamento atleti in tempo reale ----
+  // ---- REALTIME: aggiornamento atleti in tempo reale ----
 useEffect(() => {
   let channel;
   const setupRealtime = async () => {
@@ -611,7 +608,6 @@ useEffect(() => {
   );
 
   // ----- mutators -----
-  const addClient = (c) => setData(d => ({ ...d, clients: [...d.clients, { ...c, id: uid(), createdAt: Date.now() }] }));
   const updateClient = (id, patch) => setData(d => ({ ...d, clients: d.clients.map(c => c.id === id ? { ...c, ...patch } : c) }));
   const deleteClient = async (id) => {
     const client = data.clients.find(c => c.id === id);
@@ -1030,12 +1026,6 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             onOpenAnalytics={() => setView({ name: 'coachAnalytics' })}
           />
         )}
-        {view.name === 'newClient' && (
-          <ClientForm
-            onSave={(c) => { addClient(c); setView({ name: 'home' }); }}
-            onCancel={() => setView({ name: 'home' })}
-          />
-        )}
         {view.name === 'editClient' && currentClient && (
           <ClientForm
             client={currentClient}
@@ -1277,7 +1267,8 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
   };
 
   const trainedToday = useMemo(() => {
-    const oggi = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const oggi = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     return clients.filter(c => {
       const clientSessions = Object.values(sessions?.[c.id] || {}).flat();
       return clientSessions.some(s => s.date && new Date(s.date).toISOString().slice(0, 10) === oggi);
@@ -2438,7 +2429,7 @@ export function resizeImageToDataUrl(file, maxSize = 800, quality = 0.72) {
 // ---------- MEASUREMENT FORM ----------
 function MeasurementForm({ onSave, onCancel, client, measurement }) {
   const [type, setType] = useState(measurement?.type || 'full');
-const [date, setDate] = useState(measurement?.date || new Date().toISOString().slice(0, 10));
+const [date, setDate] = useState(measurement?.date || todayStr());
 const [body, setBody] = useState(measurement?.body || {});
 const [circ, setCirc] = useState(measurement?.circ || {});
 const [notes, setNotes] = useState(measurement?.notes || '');
@@ -3080,7 +3071,9 @@ function buildPhaseSequence(block) {
   if (block?.mode === 'tempo') {
     const workSec = parseInt(c.workSec) || 40;
     const restSec = parseInt(c.restSec) || 20;
-    const rounds = parseInt(c.rounds) || 0;
+    // Limite di sicurezza: un valore anomalo (es. uno zero di troppo) non deve generare
+    // migliaia di fasi e bloccare il timer live.
+    const rounds = Math.min(100, parseInt(c.rounds) || 0);
     if (rounds > 0) {
       for (let r = 1; r <= rounds; r++) {
         phases.push({ type: 'countdown', seconds: workSec, label: `Lavoro · Giro ${r}/${rounds}`, kind: 'work' });
@@ -3096,8 +3089,8 @@ function buildPhaseSequence(block) {
   if (block?.mode === 'tabata') {
     const workSec = parseInt(c.workSec) || 20;
     const restSec = parseInt(c.restSec) || 10;
-    const rounds = Math.max(1, parseInt(c.rounds) || 8);
-    const series = Math.max(1, parseInt(c.series) || 1);
+    const rounds = Math.min(50, Math.max(1, parseInt(c.rounds) || 8));
+    const series = Math.min(20, Math.max(1, parseInt(c.series) || 1));
     for (let s = 1; s <= series; s++) {
       for (let r = 1; r <= rounds; r++) {
         const suf = series > 1 ? `Serie ${s}/${series} · Round ${r}/${rounds}` : `Round ${r}/${rounds}`;
@@ -3109,7 +3102,7 @@ function buildPhaseSequence(block) {
   }
 
   if (block?.mode === 'emom') {
-    const total = Math.max(1, parseInt(c.totalMinutes) || 10);
+    const total = Math.min(180, Math.max(1, parseInt(c.totalMinutes) || 10));
     for (let m = 1; m <= total; m++) {
       phases.push({ type: 'countdown', seconds: 60, label: `Minuto ${m}/${total}`, kind: 'work' });
     }
@@ -3128,7 +3121,7 @@ function buildPhaseSequence(block) {
 
   if (block?.mode === 'circuit') {
     const exs = block.exercises || [];
-    const rounds = Math.max(1, parseInt(c.rounds) || 3);
+    const rounds = Math.min(50, Math.max(1, parseInt(c.rounds) || 3));
     for (let r = 1; r <= rounds; r++) {
       exs.forEach((ex, i) => {
         phases.push({ type: 'manual', label: `${ex.name || 'Esercizio'} · Giro ${r}/${rounds}`, kind: 'work' });
@@ -3589,7 +3582,11 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
 
 // ---------- NUTRITION TAB ----------
 function todayStr() {
-  return new Date().toISOString().slice(0, 10);
+  // toISOString() converte in UTC: tra mezzanotte e le 1-2 di notte in Italia restituirebbe
+  // ancora la data di ieri. Si compensa l'offset locale prima di tagliare la data.
+  const d = new Date();
+  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 10);
 }
 
 function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
@@ -3751,7 +3748,10 @@ function PeriodReport({ rows, targets, days, title }) {
     for (let i = days - 1; i >= 0; i--) {
       const d = new Date(now);
       d.setDate(d.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
+      // toISOString() converte in UTC: per un fuso avanti su UTC (Italia) la mezzanotte locale
+      // ricade ancora nel giorno UTC precedente, sfasando sistematicamente ogni chiave di un
+      // giorno (mai "oggi" nel report, dati abbinati al giorno sbagliato). Si compensa l'offset.
+      const key = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
       const entries = rows.filter(r => r.log_date === key);
       const totals = entries.reduce((acc, e) => ({
         kcal: acc.kcal + Number(e.kcal), p: acc.p + Number(e.protein), c: acc.c + Number(e.carbs), f: acc.f + Number(e.fat),
@@ -3959,7 +3959,11 @@ function TargetsEditor({ current, onSave, onCancel }) {
     c: current.c || '',
     f: current.f || '',
   });
-  const set = (k, v) => setT(s => ({ ...s, [k]: v === '' ? '' : parseFloat(v) }));
+  const set = (k, v) => setT(s => ({ ...s, [k]: v === '' ? '' : Math.max(0, parseFloat(v) || 0) }));
+  const submit = () => {
+    if (!t.kcal || t.kcal <= 0) return alert('Inserisci un obiettivo calorico maggiore di zero');
+    onSave(t);
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-4">
@@ -3975,7 +3979,7 @@ function TargetsEditor({ current, onSave, onCancel }) {
         </div>
         <div className="flex gap-2 mt-5">
           <button onClick={onCancel} className="flex-1 py-2.5 rounded-lg border border-zinc-700 text-sm">Annulla</button>
-          <button onClick={() => onSave(t)} className="flex-1 py-2.5 rounded-lg bg-red-500 text-white font-bold text-sm">Salva</button>
+          <button onClick={submit} className="flex-1 py-2.5 rounded-lg bg-red-500 text-white font-bold text-sm">Salva</button>
         </div>
       </div>
     </div>
@@ -4072,11 +4076,13 @@ function FoodLibrary({ foods, onAdd, onUpdate, onDelete, onBack }) {
 function FoodForm({ food, onSave, onCancel }) {
   const [f, setF] = useState(food || { name: '', brand: '', cat: 'food', kcal: '', p: '', c: '', f: '', serv: 100, unit: 'g' });
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
-  const setNum = (k, v) => setF(s => ({ ...s, [k]: v === '' ? '' : parseFloat(v) }));
+  const setNum = (k, v) => setF(s => ({ ...s, [k]: v === '' ? '' : Math.max(0, parseFloat(v) || 0) }));
 
   const submit = () => {
     if (!f.name.trim()) return alert('Nome obbligatorio');
     if (f.kcal === '' || f.serv === '') return alert('Calorie e porzione obbligatorie');
+    if (f.kcal <= 0) return alert('Le calorie devono essere maggiori di zero');
+    if (f.serv <= 0) return alert('La porzione deve essere maggiore di zero');
     onSave(f);
   };
 
@@ -4466,7 +4472,9 @@ function MessagesInbox({ clients, messages, onBack, onOpenChat }) {
 // ---------- CHAT VIEW ----------
 function ChatView({ client, messages, onBack, onSend, onMarkRead }) {
   const [draft, setDraft] = useState('');
+  const bottomRef = useRef(null);
   useEffect(() => { onMarkRead(); }, []);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
 
   const send = () => {
     if (!draft.trim()) return;
@@ -4506,6 +4514,7 @@ function ChatView({ client, messages, onBack, onSend, onMarkRead }) {
             </div>
           ))
         )}
+        <div ref={bottomRef} />
       </div>
 
       <div className="fixed bottom-0 left-0 right-0 z-20 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800 px-4 py-3">

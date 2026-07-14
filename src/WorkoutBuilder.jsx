@@ -1,8 +1,8 @@
-import React, { useState, useMemo, useCallback, memo } from 'react';
+import React, { useState, useCallback, memo } from 'react';
 import {
   Plus, X, Trash2, Copy, Clipboard, GripVertical, ChevronUp, ChevronDown,
   Save, Search, Dumbbell, Clock, Timer, Repeat, Layers, Play, TrendingDown,
-  TrendingUp, Activity, FileText, Settings, Image as ImageIcon, Video, Target,
+  TrendingUp, Activity, FileText, Settings, Image as ImageIcon, Target,
   AlertCircle, Zap, Infinity as InfinityIcon, Flame, ListChecks,
 } from 'lucide-react';
 import {
@@ -13,8 +13,8 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
-  Field, FormSection, uid, parseVideoUrl, styles, ExercisePicker, resizeImageToDataUrl,
-  MUSCLE_LABELS, normalizeToBlocks, toExerciseEntry, describeBlockConfig, WORKOUT_MODE_LABELS,
+  Field, uid, styles, ExercisePicker, resizeImageToDataUrl,
+  MUSCLE_LABELS, normalizeToBlocks, toExerciseEntry, describeBlockConfig,
 } from './App.jsx';
 
 // ---------- COSTANTI ----------
@@ -96,7 +96,9 @@ const MODE_CONFIG_SCHEMA = {
 
 // ---------- CALCOLI AUTOMATICI ----------
 export function computePyramidSets(config) {
-  const steps = Math.max(1, parseInt(config.steps) || 4);
+  // Limite di sicurezza: un valore anomalo digitato per errore (es. uno zero di troppo) non
+  // deve generare un array enorme e bloccare l'anteprima o la sessione live.
+  const steps = Math.min(200, Math.max(1, parseInt(config.steps) || 4));
   const startReps = parseFloat(config.startReps) || 12;
   const repStep = parseFloat(config.repStep) || 2;
   const startWeight = parseFloat(config.startWeight) || 0;
@@ -116,12 +118,15 @@ export function computePyramidSets(config) {
 }
 
 export function computeLadderSequence(config) {
+  // Limite di sicurezza: un intervallo enorme con passo piccolo (es. 1 -> 999999) non deve
+  // generare una sequenza enorme e bloccare l'anteprima o la sessione live.
+  const MAX_RUNGS = 500;
   const start = parseInt(config.start) || 2;
   const end = parseInt(config.end) || 10;
   const step = Math.max(1, parseInt(config.step) || 2);
   const seq = [];
-  if (start <= end) { for (let r = start; r <= end; r += step) seq.push(r); }
-  else { for (let r = start; r >= end; r -= step) seq.push(r); }
+  if (start <= end) { for (let r = start; r <= end && seq.length < MAX_RUNGS; r += step) seq.push(r); }
+  else { for (let r = start; r >= end && seq.length < MAX_RUNGS; r -= step) seq.push(r); }
   if (config.updown && seq.length > 1) return [...seq, ...seq.slice(0, -1).reverse()];
   return seq;
 }

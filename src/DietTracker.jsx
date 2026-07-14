@@ -708,7 +708,12 @@ const filtered = useMemo(() => {
     const k = parseFloat(custom.kcal) || 0;
     if (!custom.name.trim() || k <= 0) return;
     setSaving(true);
-    await supabase.from('food_log').insert({ user_id: userId, log_date: date, food_name: custom.name.trim(), grams: 0, kcal: k, protein: parseFloat(custom.p) || 0, carbs: parseFloat(custom.c) || 0, fat: parseFloat(custom.f) || 0 });
+    await supabase.from('food_log').insert({
+      user_id: userId, log_date: date, food_name: custom.name.trim(), grams: 0, kcal: k,
+      protein: Math.max(0, parseFloat(custom.p) || 0),
+      carbs: Math.max(0, parseFloat(custom.c) || 0),
+      fat: Math.max(0, parseFloat(custom.f) || 0),
+    });
     setCustom({ name: '', kcal: '', p: '', c: '', f: '' });
     setShowCustom(false); setSaving(false);
     loadEntries();
@@ -822,11 +827,11 @@ const filtered = useMemo(() => {
             <div style={{ fontSize: '13px', fontWeight: 'bold', marginBottom: '12px' }}>Cibo non in lista</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <input value={custom.name} onChange={e => setCustom({ ...custom, name: e.target.value })} placeholder="Nome cibo" style={inputStyle} />
-              <input type="number" value={custom.kcal} onChange={e => setCustom({ ...custom, kcal: e.target.value })} placeholder="Calorie (kcal)" style={inputStyle} />
+              <input type="number" min="0" value={custom.kcal} onChange={e => setCustom({ ...custom, kcal: e.target.value })} placeholder="Calorie (kcal)" style={inputStyle} />
               <div style={{ display: 'flex', gap: '8px' }}>
-                <input type="number" value={custom.p} onChange={e => setCustom({ ...custom, p: e.target.value })} placeholder="Proteine g" style={inputStyle} />
-                <input type="number" value={custom.c} onChange={e => setCustom({ ...custom, c: e.target.value })} placeholder="Carbo g" style={inputStyle} />
-                <input type="number" value={custom.f} onChange={e => setCustom({ ...custom, f: e.target.value })} placeholder="Grassi g" style={inputStyle} />
+                <input type="number" min="0" value={custom.p} onChange={e => setCustom({ ...custom, p: e.target.value })} placeholder="Proteine g" style={inputStyle} />
+                <input type="number" min="0" value={custom.c} onChange={e => setCustom({ ...custom, c: e.target.value })} placeholder="Carbo g" style={inputStyle} />
+                <input type="number" min="0" value={custom.f} onChange={e => setCustom({ ...custom, f: e.target.value })} placeholder="Grassi g" style={inputStyle} />
               </div>
               <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
                 <button onClick={() => { setShowCustom(false); setCustom({ name: '', kcal: '', p: '', c: '', f: '' }); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
