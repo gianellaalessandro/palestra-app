@@ -1,0 +1,294 @@
+// Motore di calcolo puro per l'assistente coach "Nutrizione + Allenamento".
+// Nessuna dipendenza React/Supabase: solo funzioni deterministiche, testabili in isolamento.
+// Nessuna chiamata a modelli linguistici — ogni numero e ogni soglia qui dentro viene da
+// formule pubblicate (Mifflin-St Jeor, Katch-McArdle, regola ~7700 kcal/kg) e da letteratura
+// sportiva citabile (range proteici, tassi di variazione del peso), mai da un "giudizio" opaco.
+
+export const ACTIVITY_MULTIPLIERS = {
+  sedentario: 1.2,
+  leggero: 1.375,
+  moderato: 1.55,
+  attivo: 1.725,
+  molto_attivo: 1.9,
+};
+
+// Mifflin-St Jeor (standard, richiede solo peso/altezza/età/sesso) oppure Katch-McArdle
+// (più precisa per popolazioni allenate) quando è disponibile la massa magra da un'ultima
+// misurazione impedenziometrica. Nessun default indovinato: se mancano i dati minimi, null.
+export function estimateBMR({ weightKg, heightCm, age, gender, leanMassKg }) {
+  if (leanMassKg != null && leanMassKg > 0) {
+    return { bmr: Math.round(370 + 21.6 * leanMassKg), formula: 'katch-mcardle' };
+  }
+  if (weightKg == null || heightCm == null || age == null || !gender) return null;
+  const base = 10 * weightKg + 6.25 * heightCm - 5 * age;
+  const bmr = gender === 'F' || gender === 'female' || gender === 'donna'
+    ? base - 161
+    : base + 5;
+  return { bmr: Math.round(bmr), formula: 'mifflin-st-jeor' };
+}
+
+export function estimateTDEE(bmr, activityLevel) {
+  const mult = ACTIVITY_MULTIPLIERS[activityLevel];
+  if (bmr == null || !mult) return null;
+  return Math.round(bmr * mult);
+}
+
+// Trend di peso su regressione lineare semplice (minimi quadrati) sui punti della finestra
+// recente. Richiede almeno 3 settimane di dati per essere considerato affidabile, altrimenti
+// null esplicito — un plateau o un trend dedotto da 2 pesate non ha valore statistico.
+export function computeWeightTrend(measurements, windowDays = 28) {
+  const points = (measurements || [])
+    .filter(m => m.weight != null && m.date)
+    .map(m => ({ t: new Date(m.date).getTime(), w: Number(m.weight) }))
+    .sort((a, b) => a.t - b.t);
+  if (points.length < 2) return null;
+  const latest = points[points.length - 1].t;
+  const windowStart = latest - windowDays * 86400000;
+  const windowed = points.filter(p => p.t >= windowStart);
+  const usable = windowed.length >= 2 ? windowed : points;
+  const spanDays = (usable[usable.length - 1].t - usable[0].t) / 86400000;
+  if (spanDays < 21) return null;
+
+  const n = usable.length;
+  const meanT = usable.reduce((a, p) => a + p.t, 0) / n;
+  const meanW = usable.reduce((a, p) => a + p.w, 0) / n;
+  let num = 0, den = 0;
+  usable.forEach(p => { num += (p.t - meanT) * (p.w - meanW); den += (p.t - meanT) ** 2; });
+  const slopePerMs = den === 0 ? 0 : num / den;
+  const kgPerWeek = Math.round(slopePerMs * 86400000 * 7 * 1000) / 1000;
+  const baseWeight = usable[0].w;
+  const pctPerWeek = baseWeight > 0 ? Math.round((kgPerWeek / baseWeight) * 1000 * 100) / 100 : 0;
+  const direction = Math.abs(kgPerWeek) < 0.02 ? 'stabile' : kgPerWeek > 0 ? 'salita' : 'discesa';
+  return { kgPerWeek, pctPerWeek, weeksOfData: Math.round((spanDays / 7) * 10) / 10, direction };
+}
+
+// Medie di apporto sulla finestra + quanti giorni distinti sono stati effettivamente loggati
+// (serve al controllo di affidabilità: 3 giorni su 28 non bastano per fidarsi della media).
+export function computeLoggedIntakeAverages(foodLogRows, days = 28) {
+  const cutoff = Date.now() - days * 86400000;
+  const rows = (foodLogRows || []).filter(r => new Date(r.log_date).getTime() >= cutoff);
+  const byDay = new Map();
+  rows.forEach(r => {
+    const d = r.log_date;
+    if (!byDay.has(d)) byDay.set(d, { kcal: 0, p: 0, c: 0, f: 0 });
+    const acc = byDay.get(d);
+    acc.kcal += Number(r.kcal) || 0; acc.p += Number(r.protein) || 0;
+    acc.c += Number(r.carbs) || 0; acc.f += Number(r.fat) || 0;
+  });
+  const daysLogged = byDay.size;
+  if (daysLogged === 0) return { avgKcal: null, avgProtein: null, avgCarbs: null, avgFat: null, daysLogged: 0 };
+  const totals = [...byDay.values()].reduce((a, d) => ({
+    kcal: a.kcal + d.kcal, p: a.p + d.p, c: a.c + d.c, f: a.f + d.f,
+  }), { kcal: 0, p: 0, c: 0, f: 0 });
+  return {
+    avgKcal: Math.round(totals.kcal / daysLogged),
+    avgProtein: Math.round((totals.p / daysLogged) * 10) / 10,
+    avgCarbs: Math.round((totals.c / daysLogged) * 10) / 10,
+    avgFat: Math.round((totals.f / daysLogged) * 10) / 10,
+    daysLogged,
+  };
+}
+
+// Bilancio calorico giornaliero implicito dal trend di peso reale, indipendente dal diario:
+// 1 kg di variazione di massa corporea ≈ 7700 kcal (approssimazione standard, stessa usata da
+// strumenti come MacroFactor per validare il self-report).
+const KCAL_PER_KG = 7700;
+export function estimateImpliedBalance(kgPerWeek) {
+  if (kgPerWeek == null) return null;
+  return Math.round((kgPerWeek * KCAL_PER_KG) / 7);
+}
+
+// Confronta il bilancio che il peso reale implica con quello che il diario dichiara (kcal
+// medie loggate - TDEE stimato). Se divergono di molto, il diario è probabilmente incompleto:
+// meglio dirlo esplicitamente che generare un consiglio numerico su un dato inaffidabile.
+export function assessLoggingReliability({ impliedBalance, avgLoggedKcal, tdee, daysLogged, totalWindowDays }) {
+  if (daysLogged == null || totalWindowDays == null || daysLogged / totalWindowDays < 0.5) return 'dati_insufficienti';
+  if (impliedBalance == null || avgLoggedKcal == null || tdee == null) return 'dati_insufficienti';
+  const loggedBalance = avgLoggedKcal - tdee;
+  const gap = Math.abs(loggedBalance - impliedBalance);
+  return gap > 400 ? 'probabile_sottostima' : 'coerente';
+}
+
+// % giorni con almeno un pasto loggato + % sessioni fatte vs pianificate, media pesata.
+export function computeAdherenceScore({ foodDaysLogged, totalDays, sessionsCompleted, sessionsPlanned }) {
+  const dietPct = totalDays > 0 ? Math.min(1, foodDaysLogged / totalDays) : null;
+  const trainingPct = sessionsPlanned > 0 ? Math.min(1, sessionsCompleted / sessionsPlanned) : null;
+  const parts = [dietPct, trainingPct].filter(p => p != null);
+  if (parts.length === 0) return null;
+  return Math.round((parts.reduce((a, p) => a + p, 0) / parts.length) * 100);
+}
+
+// Punteggio di recupero da check-in soggettivi già raccolti (energia/sonno alti, indolenzimento
+// basso). Richiede almeno 3 check-in nella finestra, altrimenti non abbastanza dati.
+export function computeRecoveryScore(checkIns, windowDays = 14) {
+  const cutoff = Date.now() - windowDays * 86400000;
+  const recent = (checkIns || []).filter(c => c.date && new Date(c.date).getTime() >= cutoff);
+  if (recent.length < 3) return null;
+  const avg = (key) => recent.reduce((a, c) => a + (Number(c[key]) || 0), 0) / recent.length;
+  const energy = avg('energy'), sleep = avg('sleep'), soreness = avg('soreness');
+  const score = ((energy + sleep + (10 - soreness)) / 30) * 100;
+  return Math.round(Math.max(0, Math.min(100, score)));
+}
+
+// Tonnellaggio settimanale (stesso calcolo di sessionVolume in CoachAnalytics.jsx) + proxy di
+// intensità via 1RM stimato per serie (formula di Epley), senza richiedere un campo RPE nuovo.
+function epley1RM(weight, reps) {
+  if (!weight || !reps) return 0;
+  return weight * (1 + reps / 30);
+}
+export function computeTrainingLoad(workoutSessions, windowDays = 28) {
+  const cutoff = Date.now() - windowDays * 86400000;
+  const recent = (workoutSessions || []).filter(s => s.date && new Date(s.date).getTime() >= cutoff);
+  if (recent.length === 0) return { sessionsInWindow: 0, weeklyTonnage: 0, avgEstimated1RM: null };
+  let tonnage = 0, e1rmSum = 0, e1rmCount = 0;
+  recent.forEach(s => {
+    (s.exercises_data || []).forEach(ex => {
+      (ex.sets || []).filter(set => set.done).forEach(set => {
+        const w = Number(set.weight) || 0, r = Number(set.reps) || 0;
+        tonnage += w * r;
+        if (w > 0 && r > 0) { e1rmSum += epley1RM(w, r); e1rmCount++; }
+      });
+    });
+  });
+  const weeks = windowDays / 7;
+  return {
+    sessionsInWindow: recent.length,
+    weeklyTonnage: Math.round(tonnage / weeks),
+    avgEstimated1RM: e1rmCount > 0 ? Math.round(e1rmSum / e1rmCount) : null,
+  };
+}
+
+const PROTEIN_RANGE_G_PER_KG = [1.6, 2.2];
+const WEEKLY_PCT_RANGE = { bulk: [0.25, 0.5], cut: [-1, -0.5] };
+
+// Regole soglia-per-soglia da letteratura sportiva concordata col coach. Ogni voce porta i
+// numeri reali che l'hanno fatta scattare (`basis`): nessun consiglio senza i dati che lo
+// giustificano, nessuna frase generica.
+export function generateRecommendations({ fase, weightTrend, tdee, avgLoggedKcal, weightKg, avgLoggedProtein, trainingLoad, loggingReliability }) {
+  const recs = [];
+  if (loggingReliability === 'probabile_sottostima') {
+    recs.push({
+      id: 'diario-incompleto', severity: 'warning',
+      message: 'Il peso reale implica un bilancio calorico diverso da quello che risulta dal diario: probabilmente non viene loggato tutto quello che si mangia.',
+      basis: { avgLoggedKcal, tdee },
+    });
+  }
+  if (weightTrend && tdee != null && avgLoggedKcal != null) {
+    const [minPct, maxPct] = fase === 'cut' ? WEEKLY_PCT_RANGE.cut : WEEKLY_PCT_RANGE.bulk;
+    if (fase === 'bulk' && weightTrend.direction === 'stabile' && weightTrend.weeksOfData >= 3) {
+      recs.push({
+        id: 'bulk-plateau', severity: 'action',
+        message: `Il peso è stabile da ${weightTrend.weeksOfData} settimane in fase Bulk: aumenta di circa 200-300 kcal al giorno per riprendere la progressione.`,
+        basis: { weeksOfData: weightTrend.weeksOfData, avgLoggedKcal, tdee },
+      });
+    }
+    if (fase === 'cut' && weightTrend.direction === 'stabile' && weightTrend.weeksOfData >= 3) {
+      recs.push({
+        id: 'cut-plateau', severity: 'action',
+        message: `Il peso è stabile da ${weightTrend.weeksOfData} settimane in fase Cut: riduci di circa 150-250 kcal al giorno per riprendere il deficit.`,
+        basis: { weeksOfData: weightTrend.weeksOfData, avgLoggedKcal, tdee },
+      });
+    }
+    if (fase === 'cut' && weightTrend.pctPerWeek < WEEKLY_PCT_RANGE.cut[1] * 1.6) {
+      recs.push({
+        id: 'cut-troppo-veloce', severity: 'warning',
+        message: `Il calo di peso è di circa ${Math.abs(weightTrend.pctPerWeek)}%/settimana, sopra il range consigliato (0.5-1%): aumenta leggermente le calorie per preservare la massa magra.`,
+        basis: { pctPerWeek: weightTrend.pctPerWeek },
+      });
+    }
+    if (fase === 'bulk' && weightTrend.pctPerWeek > WEEKLY_PCT_RANGE.bulk[1] * 1.6) {
+      recs.push({
+        id: 'bulk-troppo-veloce', severity: 'warning',
+        message: `L'aumento di peso è di circa ${weightTrend.pctPerWeek}%/settimana, sopra il range consigliato per una crescita muscolare pulita (0.25-0.5%): riduci leggermente le calorie.`,
+        basis: { pctPerWeek: weightTrend.pctPerWeek },
+      });
+    }
+  }
+  if (avgLoggedProtein != null && weightKg > 0) {
+    const perKg = Math.round((avgLoggedProtein / weightKg) * 100) / 100;
+    if (perKg < PROTEIN_RANGE_G_PER_KG[0]) {
+      recs.push({
+        id: 'proteine-basse', severity: 'action',
+        message: `L'apporto proteico medio è di circa ${perKg} g/kg, sotto il range consigliato (1.6-2.2 g/kg) per il volume di allenamento svolto: aumenta le proteine nei prossimi pasti.`,
+        basis: { proteinPerKg: perKg, avgLoggedProtein, weightKg },
+      });
+    }
+  }
+  if (tdee != null && avgLoggedKcal != null) {
+    const diff = avgLoggedKcal - tdee;
+    if (fase === 'mantenimento' && Math.abs(diff) > 300) {
+      recs.push({
+        id: 'fuori-mantenimento', severity: 'warning',
+        message: diff > 0
+          ? `Le kcal medie loggate superano il fabbisogno stimato di circa ${diff} kcal: rivedi le porzioni se l'obiettivo è il mantenimento.`
+          : `Le kcal medie loggate sono sotto il fabbisogno stimato di circa ${Math.abs(diff)} kcal: rivedi le porzioni se l'obiettivo è il mantenimento.`,
+        basis: { avgLoggedKcal, tdee, diff },
+      });
+    }
+  }
+  return recs;
+}
+
+// Orchestratore: applica il doppio gate (obiettivo confermato + coerente col trend osservato)
+// prima di restituire consigli numerici. Se il gate non passa, needsGoalConfirmation: true e
+// nessun consiglio — mai un numero generato su un obiettivo non dichiarato o incoerente.
+export function runCoachAdvisor({ profile, measurements, foodLogRows, workoutSessions, checkIns, activeWorkout, windowDays = 28 }) {
+  const latestMeasurement = [...(measurements || [])].sort((a, b) => new Date(b.date) - new Date(a.date))[0] || {};
+  const age = profile?.birth_date ? Math.floor((Date.now() - new Date(profile.birth_date).getTime()) / (365.25 * 86400000)) : null;
+
+  const bmrResult = estimateBMR({
+    weightKg: latestMeasurement.weight != null ? Number(latestMeasurement.weight) : null,
+    heightCm: latestMeasurement.height != null ? Number(latestMeasurement.height) : null,
+    age, gender: profile?.gender,
+    leanMassKg: latestMeasurement.lean_mass != null ? Number(latestMeasurement.lean_mass) : null,
+  });
+  const tdee = bmrResult ? estimateTDEE(bmrResult.bmr, profile?.activity_level) : null;
+
+  const weightTrend = computeWeightTrend(measurements, windowDays);
+  const intake = computeLoggedIntakeAverages(foodLogRows, windowDays);
+  const impliedBalance = weightTrend ? estimateImpliedBalance(weightTrend.kgPerWeek) : null;
+  const loggingReliability = assessLoggingReliability({
+    impliedBalance, avgLoggedKcal: intake.avgKcal, tdee, daysLogged: intake.daysLogged, totalWindowDays: windowDays,
+  });
+
+  const trainingLoad = computeTrainingLoad(workoutSessions, windowDays);
+  const sessionsPlanned = activeWorkout?.frequency ? Math.round((activeWorkout.frequency * windowDays) / 7) : null;
+  const adherenceScore = computeAdherenceScore({
+    foodDaysLogged: intake.daysLogged, totalDays: windowDays,
+    sessionsCompleted: trainingLoad.sessionsInWindow, sessionsPlanned,
+  });
+  const recoveryScore = computeRecoveryScore(checkIns, 14);
+
+  let loadVsIntakeFlag = null;
+  if (trainingLoad.sessionsInWindow >= 4 && intake.avgKcal != null && tdee != null) {
+    loadVsIntakeFlag = intake.avgKcal < tdee - 200 ? 'carico_alto_intake_basso'
+      : intake.avgKcal > tdee + 500 ? 'intake_alto_carico_basso'
+      : 'bilanciato';
+  }
+
+  const goalConfirmed = !!profile?.ai_goal_confirmed_at;
+  const trendConflictsWithFase = weightTrend && profile?.fase && (
+    (profile.fase === 'cut' && weightTrend.direction === 'salita' && weightTrend.kgPerWeek > 0.3) ||
+    (profile.fase === 'bulk' && weightTrend.direction === 'discesa' && weightTrend.kgPerWeek < -0.3)
+  );
+  const needsGoalConfirmation = !goalConfirmed || trendConflictsWithFase;
+
+  const status = tdee == null || intake.avgKcal == null ? null
+    : intake.avgKcal > tdee + 150 ? 'surplus'
+    : intake.avgKcal < tdee - 150 ? 'deficit'
+    : 'mantenimento';
+
+  const recommendations = needsGoalConfirmation ? [] : generateRecommendations({
+    fase: profile.fase, weightTrend, tdee, avgLoggedKcal: intake.avgKcal,
+    weightKg: latestMeasurement.weight != null ? Number(latestMeasurement.weight) : null,
+    avgLoggedProtein: intake.avgProtein, trainingLoad, loggingReliability,
+  });
+
+  return {
+    bmr: bmrResult?.bmr ?? null, bmrFormula: bmrResult?.formula ?? null, tdee,
+    weightTrend, intake, loggingReliability, status,
+    scores: { adherence: adherenceScore, recovery: recoveryScore, loadVsIntake: loadVsIntakeFlag },
+    trainingLoad, recommendations,
+    needsGoalConfirmation, trendConflictsWithFase,
+  };
+}
