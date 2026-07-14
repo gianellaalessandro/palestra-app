@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useContext, Suspense, lazy } from 'react';
+import { UserContext } from './AuthGate.jsx';
 import {
   Users, Plus, ArrowLeft, Trash2, Edit3, Save, X, Activity,
   Ruler, Dumbbell, Calendar, TrendingUp, TrendingDown, Play, Video, ChevronRight,
@@ -350,6 +351,12 @@ export const styles = {
 
 // ---------- MAIN APP ----------
 export default function App() {
+  // AuthGate ha già validato la sessione (getSession(), letta da storage locale, nessuna
+  // richiesta di rete) prima di montare questo componente: riusare session.user.id da qui
+  // evita di richiamare supabase.auth.getUser() — che invece contatta il server Auth ogni
+  // volta — nei punti sotto che ne avevano bisogno solo per il proprio id.
+  const { session } = useContext(UserContext);
+  const coachId = session?.user?.id;
   const [data, setData] = useState(null);
   const [clientsReady, setClientsReady] = useState(false);
   const [view, setView] = useState({ name: 'home' });
@@ -357,9 +364,8 @@ export default function App() {
   const [templates, setTemplates] = useState([]);
 
   const loadTemplates = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const { data: rows, error } = await supabase.from('workout_templates').select('*').eq('coach_id', user.id).order('created_at', { ascending: false });
+    if (!coachId) return;
+    const { data: rows, error } = await supabase.from('workout_templates').select('*').eq('coach_id', coachId).order('created_at', { ascending: false });
     if (error) { console.error('Errore caricamento modelli:', error); return; }
     setTemplates(rows || []);
   };
@@ -390,12 +396,11 @@ export default function App() {
 useEffect(() => {
     const fetchAthletes = async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return;
+        if (!coachId) return;
         const { data: athletes } = await supabase
           .from('profiles')
           .select('*')
-          .eq('coach_id', user.id);
+          .eq('coach_id', coachId);
         if (!athletes || athletes.length === 0) return;
         const mapped = athletes.map(a => ({
           id: a.id,
@@ -428,17 +433,16 @@ useEffect(() => {
     }
   };
   fetchAthletes();
-}, []);
+}, [coachId]);
 
   // ---- Libreria alimenti/esercizi personalizzati del coach (Supabase) ----
   useEffect(() => {
     const loadCustomLibrary = async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return;
-        const { data: foodRows, error: foodErr } = await supabase.from('foods').select('*').eq('coach_id', user.id);
+        if (!coachId) return;
+        const { data: foodRows, error: foodErr } = await supabase.from('foods').select('*').eq('coach_id', coachId);
         if (foodErr) console.error('Errore caricamento alimenti:', foodErr);
-        const { data: exRows, error: exErr } = await supabase.from('exercise_library').select('*').eq('coach_id', user.id);
+        const { data: exRows, error: exErr } = await supabase.from('exercise_library').select('*').eq('coach_id', coachId);
         if (exErr) console.error('Errore caricamento esercizi:', exErr);
         setData(d => ({
           ...d,
@@ -450,7 +454,7 @@ useEffect(() => {
       }
     };
     loadCustomLibrary();
-  }, []);
+  }, [coachId]);
 
   // ---- Messaggi coach<->atleta (Supabase, realtime) ----
   useEffect(() => {
@@ -498,8 +502,7 @@ useEffect(() => {
 useEffect(() => {
   let channel;
   const setupRealtime = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!coachId) return;
 
     channel = supabase
       .channel('realtime-profiles')
@@ -507,10 +510,10 @@ useEffect(() => {
         event: '*',
         schema: 'public',
         table: 'profiles',
-        filter: `coach_id=eq.${user.id}`,
+        filter: `coach_id=eq.${coachId}`,
       }, () => {
         // Ricarica atleti quando cambia qualcosa
-        supabase.from('profiles').select('*').eq('coach_id', user.id).then(({ data: athletes }) => {
+        supabase.from('profiles').select('*').eq('coach_id', coachId).then(({ data: athletes }) => {
           if (!athletes) return;
           const mapped = athletes.map(a => ({
             id: a.id, name: a.name || '', surname: a.surname || '',
@@ -531,7 +534,7 @@ useEffect(() => {
   };
   setupRealtime();
   return () => { if (channel) supabase.removeChannel(channel); };
-}, []);
+}, [coachId]);
   useEffect(() => {
   if (view.name !== 'client' || !view.clientId) return;
   const clientId = view.clientId;
@@ -659,9 +662,8 @@ useEffect(() => {
   };
 const addMeasurement = async (clientId, m) => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
       const { error } = await supabase.from('measurements').insert({
-        athlete_id: clientId, coach_id: user.id, date: m.date, notes: m.notes || null, type: m.type || 'full',
+        athlete_id: clientId, coach_id: coachId, date: m.date, notes: m.notes || null, type: m.type || 'full',
         weight: m.body?.weight || null, height: m.body?.height || null, bmi: m.body?.bmi || null,
         fat_mass: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
         muscle_mass: m.body?.muscleMass || null, water: m.body?.water || null,
@@ -711,10 +713,9 @@ const addMeasurement = async (clientId, m) => {
     } catch (err) { console.error('Errore misurazione:', err); alert('Salvataggio misurazione non riuscito, riprova.'); }
   }; 
   const saveAsTemplate = async (w) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!coachId) return;
     const payload = {
-      coach_id: user.id,
+      coach_id: coachId,
       name: w.name,
       description: w.description || null,
       exercises: w.exercises || [],
@@ -727,10 +728,9 @@ const addMeasurement = async (clientId, m) => {
   };
   const duplicateTemplate = async (t) => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Utente non autenticato');
+      if (!coachId) throw new Error('Utente non autenticato');
       const payload = {
-        coach_id: user.id,
+        coach_id: coachId,
         name: `${t.name} (copia)`,
         description: t.description || null,
         exercises: t.exercises || [],
@@ -745,14 +745,13 @@ const addMeasurement = async (clientId, m) => {
     }
   };
   const assignTemplateToClients = async (t, clientIds) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { ok: 0, fail: clientIds.length };
+    if (!coachId) return { ok: 0, fail: clientIds.length };
     let ok = 0, fail = 0;
     for (const clientId of clientIds) {
       try {
         const payload = {
           athlete_id: clientId,
-          coach_id: user.id,
+          coach_id: coachId,
           name: t.name,
           description: t.description || null,
           validity_days: t.validity_days || 30,
@@ -774,11 +773,10 @@ const addMeasurement = async (clientId, m) => {
     return { ok, fail };
   };
   const saveWorkout = async (clientId, w) => {
-    const { data: { user } } = await supabase.auth.getUser();
     const payload = {
       id: w.id || undefined,
       athlete_id: clientId,
-      coach_id: user.id,
+      coach_id: coachId,
       name: w.name,
       description: w.description || null,
       validity_days: w.validityDays || 30,
@@ -871,10 +869,9 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
 
   // ---- Nutrition mutators ----
   const addFood = async (f) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!coachId) return;
     const { data: row, error } = await supabase.from('foods').insert({
-      coach_id: user.id, name: f.name, brand: f.brand || null, category: f.cat,
+      coach_id: coachId, name: f.name, brand: f.brand || null, category: f.cat,
       serving_size: f.serv, unit: f.unit, kcal: f.kcal, protein: f.p, carbs: f.c, fats: f.f, custom: true,
     }).select().single();
     if (error) { console.error('Errore salvataggio alimento:', error); return; }
@@ -937,10 +934,9 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
 
   // ---- Exercise library mutators ----
   const addLibraryExercise = async (e) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!coachId) return;
     const { data: row, error } = await supabase.from('exercise_library').insert({
-      coach_id: user.id, name: e.name, muscle_group: e.muscle, equipment: e.equipment || null,
+      coach_id: coachId, name: e.name, muscle_group: e.muscle, equipment: e.equipment || null,
       video_url: e.videoUrl || null, notes: e.technique || null, custom: true,
     }).select().single();
     if (error) { console.error('Errore salvataggio esercizio:', error); return; }
@@ -999,7 +995,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
         style={{ zIndex: 0 }}
       >
         <img
-          src={LOGO_DATA_URL}
+          src="/logo.jpg"
           alt=""
           style={{
             width: '380px',
@@ -1034,7 +1030,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             className="flex items-center gap-2.5"
           >
             <div className="w-11 h-11 rounded-full overflow-hidden ring-2 ring-red-500/40 bg-black">
-              <img src={LOGO_DATA_URL} alt="Logo" className="w-full h-full object-cover" />
+              <img src="/logo.jpg" alt="Logo" className="w-full h-full object-cover" />
             </div>
             <div className="text-left">
               <div style={{ fontFamily: styles.fontHeading, fontSize: '18px', lineHeight: 1, letterSpacing: '0.08em' }} className="text-red-500">
