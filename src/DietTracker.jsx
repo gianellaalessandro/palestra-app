@@ -651,6 +651,57 @@ function mapOFFProduct(pr) {
   };
 }
 
+// Mappa una riga della tabella condivisa "products" (cache locale di prodotti già trovati su
+// Open Food Facts o inseriti a mano da un utente) nello stesso formato usato ovunque nell'app.
+function mapCatalogRow(row) {
+  return {
+    n: row.name,
+    brand: row.brand || undefined,
+    code: row.barcode,
+    kcal: Number(row.kcal),
+    p: Number(row.protein) || 0,
+    c: Number(row.carbs) || 0,
+    f: Number(row.fat) || 0,
+    sugars: row.sugars != null ? Number(row.sugars) : undefined,
+    sat: row.saturated_fat != null ? Number(row.saturated_fat) : undefined,
+    fiber: row.fiber != null ? Number(row.fiber) : undefined,
+    salt: row.salt != null ? Number(row.salt) : undefined,
+    image: row.image_url || undefined,
+    ingredients: row.ingredients_text || undefined,
+    allergens: row.allergens?.length ? row.allergens : undefined,
+    nutriscore: row.nutriscore_grade || undefined,
+    novaGroup: row.nova_group || undefined,
+    online: true,
+    catalogSource: row.source,
+  };
+}
+
+// Salva in cache (upsert per barcode) un prodotto trovato su Open Food Facts, così la prossima
+// scansione/ricerca dello stesso codice è istantanea e non richiede più una chiamata a OFF.
+// Fire-and-forget: se fallisce (es. riga già inserita da un altro utente con source 'user',
+// bloccata di proposito dalla RLS) non deve interrompere la ricerca in corso.
+async function cacheOffProduct(mapped) {
+  if (!mapped?.code || mapped.kcal == null) return;
+  try {
+    await supabase.from('products').upsert({
+      barcode: mapped.code,
+      name: mapped.n,
+      brand: mapped.brand || null,
+      image_url: mapped.image || null,
+      ingredients_text: mapped.ingredients || null,
+      allergens: mapped.allergens || null,
+      nutriscore_grade: mapped.nutriscore || null,
+      nova_group: mapped.novaGroup || null,
+      kcal: mapped.kcal, protein: mapped.p, carbs: mapped.c, fat: mapped.f,
+      sugars: mapped.sugars ?? null, saturated_fat: mapped.sat ?? null, fiber: mapped.fiber ?? null, salt: mapped.salt ?? null,
+      source: 'off',
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'barcode' });
+  } catch {
+    // Cache best-effort: un fallimento qui non deve mai bloccare la ricerca dell'utente.
+  }
+}
+
 function todayStr() {
   const d = new Date();
   const off = d.getTimezoneOffset();
@@ -711,7 +762,7 @@ function saveRecentSearch(userId, term) {
   } catch { return loadRecentSearches(userId); }
 }
 
-function ScannerModal({ onResult, onClose, onContinuousAdd }) {
+function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
   const videoRef = useRef(null);
   const controlsRef = useRef(null);
   const [status, setStatus] = useState('start');
@@ -722,6 +773,14 @@ function ScannerModal({ onResult, onClose, onContinuousAdd }) {
   const continuousModeRef = useRef(false);
   const lastCodeRef = useRef({ code: null, time: 0 });
   useEffect(() => { continuousModeRef.current = continuousMode; }, [continuousMode]);
+
+  // Codice non trovato né in cache né su Open Food Facts: l'utente può crearlo a mano, così
+  // resta in catalogo per la prossima scansione (da chiunque) dello stesso barcode.
+  const [notFoundBarcode, setNotFoundBarcode] = useState(null);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [creatingProduct, setCreatingProduct] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [newProduct, setNewProduct] = useState({ name: '', brand: '', kcal: '', p: '', c: '', f: '' });
 
   useEffect(() => {
     let cancelled = false;
@@ -773,20 +832,33 @@ function ScannerModal({ onResult, onClose, onContinuousAdd }) {
     controlsRef.current = null;
   };
 
+  // Cerca prima nel catalogo condiviso (istantaneo, nessuna chiamata di rete), poi su Open Food
+  // Facts come fallback — e mette in cache l'eventuale risultato OFF per la prossima scansione
+  // dello stesso barcode, da chiunque.
+  const lookupCatalogOrOff = async (barcode) => {
+    const { data: cached } = await supabase.from('products').select('*').eq('barcode', barcode).maybeSingle();
+    if (cached) return mapCatalogRow(cached);
+    const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}&lc=it`);
+    const data = await res.json();
+    const mapped = data.status === 1 ? mapOFFProduct(data.product) : null;
+    if (mapped) cacheOffProduct(mapped);
+    return mapped;
+  };
+
   const lookupBarcode = async (barcode) => {
     setStatus('loading');
     try {
-      const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}&lc=it`);
-      const data = await res.json();
-      const mapped = data.status === 1 ? mapOFFProduct(data.product) : null;
+      const mapped = await lookupCatalogOrOff(barcode);
       if (mapped) {
         onResult(mapped);
         onClose();
       } else {
+        setNotFoundBarcode(barcode);
         setStatus('notfound');
         setShowManual(true);
       }
     } catch {
+      setNotFoundBarcode(barcode);
       setStatus('notfound');
       setShowManual(true);
     }
@@ -796,9 +868,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd }) {
   // il prodotto trovato a una coda e mostra una piccola conferma prima di riprendere a scansionare.
   const lookupBarcodeContinuous = async (barcode) => {
     try {
-      const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}&lc=it`);
-      const data = await res.json();
-      const mapped = data.status === 1 ? mapOFFProduct(data.product) : null;
+      const mapped = await lookupCatalogOrOff(barcode);
       if (mapped) {
         onContinuousAdd(mapped);
         setToast({ ok: true, text: mapped.n });
@@ -816,6 +886,39 @@ function ScannerModal({ onResult, onClose, onContinuousAdd }) {
     if (code.length < 8) return;
     stopCamera();
     await lookupBarcode(code);
+  };
+
+  // Prodotto non trovato né in cache né su Open Food Facts: l'utente lo crea a mano per il
+  // barcode scansionato. Resta nel catalogo condiviso per la prossima scansione, da chiunque.
+  const createProduct = async () => {
+    const kcal = parseFloat(newProduct.kcal);
+    if (!newProduct.name.trim() || !(kcal > 0) || !notFoundBarcode) return;
+    setCreatingProduct(true);
+    setCreateError('');
+    const mapped = {
+      n: newProduct.name.trim(),
+      brand: newProduct.brand.trim() || undefined,
+      code: notFoundBarcode,
+      kcal,
+      p: Math.max(0, parseFloat(newProduct.p) || 0),
+      c: Math.max(0, parseFloat(newProduct.c) || 0),
+      f: Math.max(0, parseFloat(newProduct.f) || 0),
+    };
+    const { error } = await supabase.from('products').insert({
+      barcode: notFoundBarcode,
+      name: mapped.n,
+      brand: mapped.brand || null,
+      kcal: mapped.kcal, protein: mapped.p, carbs: mapped.c, fat: mapped.f,
+      source: 'user',
+      contributed_by: userId,
+    });
+    setCreatingProduct(false);
+    if (error) {
+      setCreateError(error.code === '23505' ? 'Questo prodotto è stato appena aggiunto da un altro utente: riprova la scansione.' : 'Errore durante il salvataggio, riprova.');
+      return;
+    }
+    onResult({ ...mapped, online: true, catalogSource: 'user' });
+    onClose();
   };
 
   // Fallback per fotocamere/browser dove la scansione live non parte (es. Safari/iOS):
@@ -836,6 +939,8 @@ function ScannerModal({ onResult, onClose, onContinuousAdd }) {
       URL.revokeObjectURL(url);
     }
   };
+
+  const scannerInputStyle = { width: '100%', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '8px', padding: '10px 12px', color: 'white', fontSize: '14px', outline: 'none', boxSizing: 'border-box' };
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 20000, display: 'flex', flexDirection: 'column', fontFamily: 'Manrope, sans-serif' }}>
@@ -900,11 +1005,37 @@ function ScannerModal({ onResult, onClose, onContinuousAdd }) {
         {status === 'notfound' && (
           <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.95)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px', gap: '16px' }}>
             <div style={{ fontSize: '40px' }}>😕</div>
-            <div style={{ color: '#fca5a5', fontSize: '14px', textAlign: 'center', lineHeight: 1.5 }}>Prodotto non trovato.<br/>Inserisci il codice manualmente.</div>
+            <div style={{ color: '#fca5a5', fontSize: '14px', textAlign: 'center', lineHeight: 1.5 }}>Prodotto non trovato.<br/>Inserisci il codice manualmente{notFoundBarcode ? ' oppure aggiungilo tu' : ''}.</div>
+            {notFoundBarcode && !showCreateForm && (
+              <button onClick={() => setShowCreateForm(true)} style={{ padding: '10px 20px', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '10px', color: 'white', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+                + Aggiungi questo prodotto ({notFoundBarcode})
+              </button>
+            )}
           </div>
         )}
       </div>
-      {showManual && (
+      {showCreateForm ? (
+        <div style={{ padding: '16px', background: '#0f0f12', borderTop: '1px solid #27272a', flexShrink: 0, maxHeight: '55vh', overflowY: 'auto' }}>
+          <div style={{ fontSize: '11px', color: '#71717a', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '8px', fontWeight: 'bold' }}>NUOVO PRODOTTO · {notFoundBarcode}</div>
+          <input value={newProduct.name} onChange={e => setNewProduct(p => ({ ...p, name: e.target.value }))} placeholder="Nome prodotto" style={scannerInputStyle} />
+          <input value={newProduct.brand} onChange={e => setNewProduct(p => ({ ...p, brand: e.target.value }))} placeholder="Marca (opzionale)" style={{ ...scannerInputStyle, marginTop: '8px' }} />
+          <div style={{ fontSize: '10px', color: '#71717a', margin: '10px 0 4px' }}>Valori per 100g</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <input type="number" value={newProduct.kcal} onChange={e => setNewProduct(p => ({ ...p, kcal: e.target.value }))} placeholder="Kcal" style={scannerInputStyle} />
+            <input type="number" value={newProduct.p} onChange={e => setNewProduct(p => ({ ...p, p: e.target.value }))} placeholder="Proteine (g)" style={scannerInputStyle} />
+            <input type="number" value={newProduct.c} onChange={e => setNewProduct(p => ({ ...p, c: e.target.value }))} placeholder="Carboidrati (g)" style={scannerInputStyle} />
+            <input type="number" value={newProduct.f} onChange={e => setNewProduct(p => ({ ...p, f: e.target.value }))} placeholder="Grassi (g)" style={scannerInputStyle} />
+          </div>
+          {createError && <div style={{ color: '#fca5a5', fontSize: '12px', marginTop: '8px' }}>{createError}</div>}
+          <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+            <button onClick={() => { setShowCreateForm(false); setCreateError(''); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
+            <button onClick={createProduct} disabled={!newProduct.name.trim() || !(parseFloat(newProduct.kcal) > 0) || creatingProduct}
+              style={{ flex: 2, padding: '10px', background: '#ef4444', border: 'none', borderRadius: '8px', color: 'white', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer', opacity: (!newProduct.name.trim() || !(parseFloat(newProduct.kcal) > 0) || creatingProduct) ? 0.4 : 1 }}>
+              {creatingProduct ? 'Salvataggio...' : 'Salva e aggiungi'}
+            </button>
+          </div>
+        </div>
+      ) : showManual && (
         <div style={{ padding: '16px', background: '#0f0f12', borderTop: '1px solid #27272a', flexShrink: 0 }}>
           <div style={{ fontSize: '11px', color: '#71717a', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '8px', fontWeight: 'bold' }}>INSERISCI CODICE A MANO</div>
           <div style={{ display: 'flex', gap: '8px' }}>
@@ -977,7 +1108,7 @@ function FoodRow({ food, onSelect, onToggleFavorite, isFavorite, useCount }) {
     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
       <button onClick={() => onSelect(food)} style={{ flex: 1, textAlign: 'left', background: '#18181b', border: '1px solid #27272a', borderRadius: '10px', padding: '12px', color: 'white', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', minWidth: 0 }}>
         <span style={{ fontSize: '14px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {food.fromCoach ? '⭐ ' : food.online ? '🌐 ' : ''}{food.n}
+          {food.fromCoach ? '⭐ ' : food.catalogSource === 'user' ? '👤 ' : food.online ? '🌐 ' : ''}{food.n}
           {food.brand && <span style={{ color: '#71717a', fontWeight: 400 }}> — {food.brand}</span>}
           <span style={{ marginLeft: '6px', fontSize: '9px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', color: complete ? '#4ade80' : '#fbbf24', background: complete ? 'rgba(74,222,128,0.12)' : 'rgba(251,191,36,0.12)', whiteSpace: 'nowrap' }}>
             {complete ? 'Dati completi' : 'Dati parziali'}
@@ -1009,6 +1140,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
   const [showScanner, setShowScanner] = useState(false);
   const [onlineResults, setOnlineResults] = useState([]);
   const [searchingOnline, setSearchingOnline] = useState(false);
+  const [catalogResults, setCatalogResults] = useState([]);
   const [targets, setTargets] = useState(null);
   const [coachFoods, setCoachFoods] = useState([]);
   const [activeCategory, setActiveCategory] = useState(null);
@@ -1178,29 +1310,43 @@ export default function DietTracker({ userId, coachId, onClose }) {
     const q = query.trim();
     setOfflinePage(1);
     setHasMoreOnline(false);
-    if (q.length < 3) { setOnlineResults([]); setSearchingOnline(false); return; }
+    if (q.length < 3) { setOnlineResults([]); setCatalogResults([]); setSearchingOnline(false); return; }
     let cancelled = false;
     setSearchingOnline(true);
     const isBarcode = /^\d{8,14}$/.test(q);
     const timer = setTimeout(async () => {
       try {
-        let products = [];
         if (isBarcode) {
-          const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${q}.json?fields=${OFF_FIELDS}`);
-          const data = await res.json();
-          if (data.status === 1) {
-            const mapped = mapOFFProduct(data.product);
-            if (mapped) products = [mapped];
+          // Il catalogo condiviso (già trovato prima da OFF, o inserito a mano da un utente) ha
+          // sempre la precedenza: se il barcode è già in cache, evita del tutto la chiamata a OFF.
+          const { data: cached } = await supabase.from('products').select('*').eq('barcode', q).maybeSingle();
+          if (cancelled) return;
+          if (cached) {
+            setCatalogResults([mapCatalogRow(cached)]);
+            setOnlineResults([]);
+            return;
           }
-        } else {
-          const res = await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=${OFF_PAGE_SIZE}&page=1&lc=it&fields=${OFF_FIELDS}`);
+          setCatalogResults([]);
+          const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${q}.json?fields=${OFF_FIELDS}&lc=it`);
           const data = await res.json();
-          products = (data.products || []).map(mapOFFProduct).filter(Boolean);
-          if (!cancelled) setHasMoreOnline((data.count || 0) > OFF_PAGE_SIZE);
+          let mapped = null;
+          if (data.status === 1) mapped = mapOFFProduct(data.product);
+          if (!cancelled) setOnlineResults(mapped ? [mapped] : []);
+          if (mapped) cacheOffProduct(mapped);
+        } else {
+          const [{ data: catalogRows }, offResult] = await Promise.all([
+            supabase.from('products').select('*').ilike('name', `%${q}%`).limit(6),
+            fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=${OFF_PAGE_SIZE}&page=1&lc=it&fields=${OFF_FIELDS}`).then(r => r.json()),
+          ]);
+          if (cancelled) return;
+          setCatalogResults((catalogRows || []).map(mapCatalogRow));
+          const products = (offResult.products || []).map(mapOFFProduct).filter(Boolean);
+          setOnlineResults(products);
+          setHasMoreOnline((offResult.count || 0) > OFF_PAGE_SIZE);
+          products.forEach(p => cacheOffProduct(p));
         }
-        if (!cancelled) setOnlineResults(products);
       } catch {
-        if (!cancelled) setOnlineResults([]);
+        if (!cancelled) { setOnlineResults([]); setCatalogResults([]); }
       } finally {
         if (!cancelled) setSearchingOnline(false);
       }
@@ -1226,6 +1372,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
       });
       setOfflinePage(nextPage);
       setHasMoreOnline((data.count || 0) > nextPage * OFF_PAGE_SIZE);
+      newProducts.forEach(p => cacheOffProduct(p));
     } catch {
       setHasMoreOnline(false);
     } finally {
@@ -1235,9 +1382,11 @@ export default function DietTracker({ userId, coachId, onClose }) {
 
   const combinedResults = useMemo(() => {
     const seen = new Set(filtered.map(f => f.n.toLowerCase()));
+    const catalogDedup = catalogResults.filter(f => !seen.has(f.n.toLowerCase()));
+    catalogDedup.forEach(f => seen.add(f.n.toLowerCase()));
     const onlineDedup = onlineResults.filter(f => !seen.has(f.n.toLowerCase()));
-    return [...filtered, ...onlineDedup];
-  }, [filtered, onlineResults]);
+    return [...filtered, ...catalogDedup, ...onlineDedup];
+  }, [filtered, catalogResults, onlineResults]);
 
   // Ordinamento finale: rilevanza (default, solo con testo digitato), calorie o nome.
   const sortedResults = useMemo(() => {
@@ -1404,7 +1553,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#09090b', color: 'white', zIndex: 10000, fontFamily: 'Manrope, sans-serif', display: 'flex', flexDirection: 'column' }}>
-      {showScanner && <ScannerModal onResult={handleScanResult} onContinuousAdd={handleContinuousAdd} onClose={() => setShowScanner(false)} />}
+      {showScanner && <ScannerModal onResult={handleScanResult} onContinuousAdd={handleContinuousAdd} onClose={() => setShowScanner(false)} userId={userId} />}
       <div style={{ padding: '16px 20px', borderBottom: '1px solid #27272a', display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
         <button onClick={onClose} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '18px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
         <div style={{ flex: 1 }}>
@@ -1612,7 +1761,9 @@ export default function DietTracker({ userId, coachId, onClose }) {
                   </div>
                 )}
                 {selected.online && (
-                  <div style={{ fontSize: '10px', color: '#52525b', marginTop: '8px' }}>Dati prodotto: Open Food Facts</div>
+                  <div style={{ fontSize: '10px', color: '#52525b', marginTop: '8px' }}>
+                    {selected.catalogSource === 'user' ? "Prodotto aggiunto da un utente dell'app" : 'Dati prodotto: Open Food Facts'}
+                  </div>
                 )}
                 <input value={note} onChange={e => setNote(e.target.value)} placeholder="Nota per il coach (opzionale)" style={{ ...inputStyle, marginTop: '12px' }} />
                 <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
