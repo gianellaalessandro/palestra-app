@@ -1448,30 +1448,19 @@ export default function AthleteView() {
       monday.setDate(now.getDate() - day);
       const mondayStr = monday.toISOString().slice(0, 10);
 
-      const { data: sess } = await supabase
-        .from('workout_sessions')
-        .select('date')
-        .eq('athlete_id', athleteId)
-        .gte('date', mondayStr);
+      // 3 query indipendenti (tabelle diverse, nessuna dipende dall'esito delle altre): in
+      // parallelo invece che in sequenza per non sommare 3 round-trip di rete all'apertura
+      // della home, che ogni atleta vede al login.
+      const [{ data: sess }, { data: wk }, { data: meas }] = await Promise.all([
+        supabase.from('workout_sessions').select('date').eq('athlete_id', athleteId).gte('date', mondayStr),
+        supabase.from('workouts').select('name, frequency').eq('athlete_id', athleteId).order('created_at', { ascending: false }).limit(1),
+        supabase.from('measurements').select('weight, fat_mass').eq('athlete_id', athleteId).order('date', { ascending: false }).limit(1),
+      ]);
       setWeekDone((sess || []).length);
-
-      const { data: wk } = await supabase
-        .from('workouts')
-        .select('name, frequency')
-        .eq('athlete_id', athleteId)
-        .order('created_at', { ascending: false })
-        .limit(1);
       if (wk && wk[0]) {
         setWeekTarget(wk[0].frequency || 3);
         setActiveWorkoutName(wk[0].name);
       }
-
-      const { data: meas } = await supabase
-        .from('measurements')
-        .select('weight, fat_mass')
-        .eq('athlete_id', athleteId)
-        .order('date', { ascending: false })
-        .limit(1);
       if (meas && meas[0]) {
         setLastWeight(meas[0].weight);
         setLastFat(meas[0].fat_mass);

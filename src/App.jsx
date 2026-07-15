@@ -440,9 +440,11 @@ useEffect(() => {
     const loadCustomLibrary = async () => {
       try {
         if (!coachId) return;
-        const { data: foodRows, error: foodErr } = await supabase.from('foods').select('*').eq('coach_id', coachId);
+        const [{ data: foodRows, error: foodErr }, { data: exRows, error: exErr }] = await Promise.all([
+          supabase.from('foods').select('*').eq('coach_id', coachId),
+          supabase.from('exercise_library').select('*').eq('coach_id', coachId),
+        ]);
         if (foodErr) console.error('Errore caricamento alimenti:', foodErr);
-        const { data: exRows, error: exErr } = await supabase.from('exercise_library').select('*').eq('coach_id', coachId);
         if (exErr) console.error('Errore caricamento esercizi:', exErr);
         setData(d => ({
           ...d,
@@ -541,13 +543,22 @@ useEffect(() => {
 
   // Fetch iniziale
   const load = async () => {
-    const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+    // Le 4 query sono indipendenti (tabelle diverse, nessuna dipende sull'esito delle altre):
+    // lanciarle in parallelo invece che in sequenza evita di sommare 4 round-trip di rete uno
+    // dietro l'altro ogni volta che si apre la scheda di un cliente.
+    const [
+      { data: rows },
+      { data: wrows },
+      { data: srows },
+      { data: trow },
+    ] = await Promise.all([
+      supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true }),
+      supabase.from('workouts').select('*').eq('athlete_id', clientId).order('created_at', { ascending: false }),
+      supabase.from('workout_sessions').select('*').eq('athlete_id', clientId).order('date', { ascending: true }),
+      supabase.from('nutrition_targets').select('*').eq('athlete_id', clientId).maybeSingle(),
+    ]);
     if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
-
-    const { data: wrows } = await supabase.from('workouts').select('*').eq('athlete_id', clientId).order('created_at', { ascending: false });
     if (wrows) setData(d => ({ ...d, workouts: { ...d.workouts, [clientId]: wrows.map(mapSupabaseWorkout) } }));
-
-    const { data: srows } = await supabase.from('workout_sessions').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
     if (srows) {
       const grouped = {};
       srows.forEach(s => {
@@ -562,8 +573,6 @@ useEffect(() => {
       });
       setData(d => ({ ...d, sessions: { ...d.sessions, [clientId]: grouped } }));
     }
-
-    const { data: trow } = await supabase.from('nutrition_targets').select('*').eq('athlete_id', clientId).maybeSingle();
     setData(d => ({ ...d, nutritionTargets: { ...d.nutritionTargets, [clientId]: mapSupabaseTargets(trow) } }));
   };
   load();
