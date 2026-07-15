@@ -547,7 +547,28 @@ function fuzzyMatch(query, name) {
 
 // Campi richiesti a Open Food Facts: 'nutriments' porta con sé l'intero oggetto nutrienti
 // (non è selezionabile per singolo nutriente), gli altri servono per marca/quantità/EAN.
-const OFF_FIELDS = 'product_name,product_name_it,brands,quantity,serving_size,code,nutriments';
+// image_front_url/ingredients_text/allergens_tags/nutriscore_grade/nova_group sono gratuiti
+// nella stessa risposta ma non venivano richiesti: mostrati nel pannello prodotto (vedi sotto).
+const OFF_FIELDS = 'product_name,product_name_it,brands,quantity,serving_size,code,nutriments,image_front_url,ingredients_text,ingredients_text_it,allergens_tags,nutriscore_grade,nova_group';
+
+// Le 14 categorie di allergeni la cui indicazione è obbligatoria per legge nell'UE (Reg. 1169/2011):
+// unica traduzione affidabile dei tag della tassonomia Open Food Facts, non generata a caso.
+const ALLERGEN_LABELS = {
+  gluten: 'Glutine', crustaceans: 'Crostacei', eggs: 'Uova', fish: 'Pesce', peanuts: 'Arachidi',
+  soybeans: 'Soia', milk: 'Latte', nuts: 'Frutta a guscio', celery: 'Sedano', mustard: 'Senape',
+  'sesame-seeds': 'Sesamo', 'sulphur-dioxide-and-sulphites': 'Anidride solforosa e solfiti',
+  lupin: 'Lupini', molluscs: 'Molluschi',
+};
+function mapAllergenTags(tags) {
+  if (!Array.isArray(tags) || tags.length === 0) return undefined;
+  const labels = tags.map(t => {
+    const key = t.replace(/^en:/, '');
+    return ALLERGEN_LABELS[key] || key.replace(/-/g, ' ');
+  });
+  return [...new Set(labels)];
+}
+// Palette ufficiale Nutri-Score (stessa usata in etichetta dai produttori UE).
+const NUTRISCORE_COLORS = { A: '#1e7d34', B: '#6cb33f', C: '#f8b91e', D: '#e67e22', E: '#dd2c1a' };
 
 function convOrUndef(v, factor, decimals) {
   if (v === undefined || v === null || v === '' || Number.isNaN(Number(v))) return undefined;
@@ -621,6 +642,11 @@ function mapOFFProduct(pr) {
     vitaminB6: convOrUndef(n['vitamin-b6_100g'], 1000, 2),
     vitaminB12: convOrUndef(n['vitamin-b12_100g'], 1e6, 2),
     folate: convOrUndef(n['folates_100g'] ?? n['vitamin-b9_100g'], 1e6, 0),
+    image: pr.image_front_url || undefined,
+    ingredients: (pr.ingredients_text_it || pr.ingredients_text || '').trim() || undefined,
+    allergens: mapAllergenTags(pr.allergens_tags),
+    nutriscore: /^[a-e]$/.test(pr.nutriscore_grade || '') ? pr.nutriscore_grade.toUpperCase() : undefined,
+    novaGroup: [1, 2, 3, 4].includes(pr.nova_group) ? pr.nova_group : undefined,
     online: true,
   };
 }
@@ -750,7 +776,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd }) {
   const lookupBarcode = async (barcode) => {
     setStatus('loading');
     try {
-      const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}`);
+      const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}&lc=it`);
       const data = await res.json();
       const mapped = data.status === 1 ? mapOFFProduct(data.product) : null;
       if (mapped) {
@@ -770,7 +796,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd }) {
   // il prodotto trovato a una coda e mostra una piccola conferma prima di riprendere a scansionare.
   const lookupBarcodeContinuous = async (barcode) => {
     try {
-      const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}`);
+      const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}&lc=it`);
       const data = await res.json();
       const mapped = data.status === 1 ? mapOFFProduct(data.product) : null;
       if (mapped) {
@@ -1534,12 +1560,22 @@ export default function DietTracker({ userId, coachId, onClose }) {
             {selected && (
               <div style={{ marginTop: '10px', background: '#18181b', border: '1px solid #3f3f46', borderRadius: '12px', padding: '16px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                  <div style={{ minWidth: 0 }}>
+                  {selected.image && (
+                    <img src={selected.image} alt="" style={{ width: '44px', height: '44px', objectFit: 'contain', background: 'white', borderRadius: '8px', flexShrink: 0 }} />
+                  )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: '15px', fontWeight: 'bold', marginBottom: '2px' }}>{selected.n}</div>
                     {selected.brand && <div style={{ fontSize: '11px', color: '#71717a', marginBottom: '4px' }}>{selected.brand}</div>}
-                    <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', color: hasCompleteData(selected) ? '#4ade80' : '#fbbf24', background: hasCompleteData(selected) ? 'rgba(74,222,128,0.12)' : 'rgba(251,191,36,0.12)' }}>
-                      {hasCompleteData(selected) ? 'Dati completi' : 'Dati parziali'}
-                    </span>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', color: hasCompleteData(selected) ? '#4ade80' : '#fbbf24', background: hasCompleteData(selected) ? 'rgba(74,222,128,0.12)' : 'rgba(251,191,36,0.12)' }}>
+                        {hasCompleteData(selected) ? 'Dati completi' : 'Dati parziali'}
+                      </span>
+                      {selected.nutriscore && (
+                        <span title="Nutri-Score" style={{ fontSize: '9px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', color: 'white', background: NUTRISCORE_COLORS[selected.nutriscore] }}>
+                          Nutri-Score {selected.nutriscore}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <button onClick={() => toggleFavorite(selected)} title={favoriteKeys.has(foodKey(selected)) ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
                     style={{ flexShrink: 0, background: '#27272a', border: 'none', borderRadius: '8px', width: '36px', height: '36px', fontSize: '16px', cursor: 'pointer', color: favoriteKeys.has(foodKey(selected)) ? '#fbbf24' : '#71717a' }}>
@@ -1561,6 +1597,23 @@ export default function DietTracker({ userId, coachId, onClose }) {
                   </div>
                 )}
                 <NutritionTable food={selected} portion={preview} />
+                {(selected.allergens?.length > 0 || selected.ingredients) && (
+                  <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #27272a' }}>
+                    {selected.allergens?.length > 0 && (
+                      <div style={{ fontSize: '11px', color: '#fbbf24', marginBottom: selected.ingredients ? '6px' : 0 }}>
+                        ⚠ Allergeni: {selected.allergens.join(', ')}
+                      </div>
+                    )}
+                    {selected.ingredients && (
+                      <div style={{ fontSize: '11px', color: '#71717a', lineHeight: 1.5 }}>
+                        <span style={{ color: '#a1a1aa' }}>Ingredienti: </span>{selected.ingredients}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {selected.online && (
+                  <div style={{ fontSize: '10px', color: '#52525b', marginTop: '8px' }}>Dati prodotto: Open Food Facts</div>
+                )}
                 <input value={note} onChange={e => setNote(e.target.value)} placeholder="Nota per il coach (opzionale)" style={{ ...inputStyle, marginTop: '12px' }} />
                 <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
                   <button onClick={() => { setSelected(null); setGrams(''); setUnitQty('1'); setQuery(''); setNote(''); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
