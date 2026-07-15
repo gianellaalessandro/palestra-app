@@ -702,6 +702,29 @@ async function cacheOffProduct(mapped) {
   }
 }
 
+// Risolve un barcode passando dalla edge function "product-lookup": controlla il catalogo
+// condiviso e, solo se assente, interroga Open Food Facts lato server (può identificarsi con uno
+// User-Agent, cosa che fetch() nel browser non permette) e mette in cache il risultato per la
+// prossima scansione, da chiunque. Se la edge function non risponde (rete, cold start), ripiega
+// su una chiamata diretta a OFF dal client per non lasciare l'utente senza risultato.
+async function fetchProductByBarcode(barcode) {
+  try {
+    const { data, error } = await supabase.functions.invoke('product-lookup', { body: { barcode } });
+    if (error) throw error;
+    return data?.product ? mapCatalogRow(data.product) : null;
+  } catch {
+    try {
+      const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}&lc=it`);
+      const data = await res.json();
+      const mapped = data.status === 1 ? mapOFFProduct(data.product) : null;
+      if (mapped) cacheOffProduct(mapped);
+      return mapped;
+    } catch {
+      return null;
+    }
+  }
+}
+
 function todayStr() {
   const d = new Date();
   const off = d.getTimezoneOffset();
@@ -832,23 +855,10 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
     controlsRef.current = null;
   };
 
-  // Cerca prima nel catalogo condiviso (istantaneo, nessuna chiamata di rete), poi su Open Food
-  // Facts come fallback — e mette in cache l'eventuale risultato OFF per la prossima scansione
-  // dello stesso barcode, da chiunque.
-  const lookupCatalogOrOff = async (barcode) => {
-    const { data: cached } = await supabase.from('products').select('*').eq('barcode', barcode).maybeSingle();
-    if (cached) return mapCatalogRow(cached);
-    const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json?fields=${OFF_FIELDS}&lc=it`);
-    const data = await res.json();
-    const mapped = data.status === 1 ? mapOFFProduct(data.product) : null;
-    if (mapped) cacheOffProduct(mapped);
-    return mapped;
-  };
-
   const lookupBarcode = async (barcode) => {
     setStatus('loading');
     try {
-      const mapped = await lookupCatalogOrOff(barcode);
+      const mapped = await fetchProductByBarcode(barcode);
       if (mapped) {
         onResult(mapped);
         onClose();
@@ -868,7 +878,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
   // il prodotto trovato a una coda e mostra una piccola conferma prima di riprendere a scansionare.
   const lookupBarcodeContinuous = async (barcode) => {
     try {
-      const mapped = await lookupCatalogOrOff(barcode);
+      const mapped = await fetchProductByBarcode(barcode);
       if (mapped) {
         onContinuousAdd(mapped);
         setToast({ ok: true, text: mapped.n });
@@ -1317,22 +1327,11 @@ export default function DietTracker({ userId, coachId, onClose }) {
     const timer = setTimeout(async () => {
       try {
         if (isBarcode) {
-          // Il catalogo condiviso (già trovato prima da OFF, o inserito a mano da un utente) ha
-          // sempre la precedenza: se il barcode è già in cache, evita del tutto la chiamata a OFF.
-          const { data: cached } = await supabase.from('products').select('*').eq('barcode', q).maybeSingle();
-          if (cancelled) return;
-          if (cached) {
-            setCatalogResults([mapCatalogRow(cached)]);
-            setOnlineResults([]);
-            return;
-          }
+          // Stessa risoluzione usata dallo scanner (catalogo condiviso, poi Open Food Facts via
+          // la edge function "product-lookup"): un solo punto che sa come cercare un barcode.
           setCatalogResults([]);
-          const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${q}.json?fields=${OFF_FIELDS}&lc=it`);
-          const data = await res.json();
-          let mapped = null;
-          if (data.status === 1) mapped = mapOFFProduct(data.product);
+          const mapped = await fetchProductByBarcode(q);
           if (!cancelled) setOnlineResults(mapped ? [mapped] : []);
-          if (mapped) cacheOffProduct(mapped);
         } else {
           const [{ data: catalogRows }, offResult] = await Promise.all([
             supabase.from('products').select('*').ilike('name', `%${q}%`).limit(6),
