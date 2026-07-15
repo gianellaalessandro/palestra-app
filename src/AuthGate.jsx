@@ -18,7 +18,11 @@ export default function AuthGate({ children }) {
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [showSettings, setShowSettings] = useState(false); 
+  const [showSettings, setShowSettings] = useState(false);
+  // Il link "password dimenticata" ricevuto via email apre l'app con questo evento dedicato:
+  // va intercettato prima che l'utente si ritrovi nell'app normale senza aver mai scelto una
+  // nuova password (la sessione creata da quel link è valida solo per questo).
+  const [recuperoPassword, setRecuperoPassword] = useState(false);
 
 
   useEffect(() => {
@@ -33,7 +37,8 @@ export default function AuthGate({ children }) {
       else setLoading(false);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') setRecuperoPassword(true);
       setSession(session);
       if (session) loadProfile(session.user.id);
       else {
@@ -72,6 +77,13 @@ export default function AuthGate({ children }) {
         Caricamento...
       </div>
     );
+  }
+
+  // Va controllato prima di "!session": il link di recupero crea comunque una sessione
+  // (temporanea, valida solo per impostare la nuova password), quindi senza questo controllo
+  // l'utente finirebbe dritto nell'app invece che nella schermata "Imposta nuova password".
+  if (recuperoPassword) {
+    return <ImpostaNuovaPassword onCompletato={() => setRecuperoPassword(false)} />;
   }
 
   if (!session) {
@@ -317,7 +329,7 @@ function SettingsPanel({ onClose, userId }) {
 }
 
 function AuthScreen() {
-  const [mode, setMode] = useState('login');
+  const [mode, setMode] = useState('login'); // 'login' | 'signup' | 'reset'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -397,10 +409,36 @@ function AuthScreen() {
     }
   };
 
+  const handleReset = async () => {
+    if (!email) {
+      setError('Inserisci la tua email.');
+      return;
+    }
+    setError(''); setInfo(''); setLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin,
+      });
+      if (error) throw error;
+      setInfo("Ti abbiamo inviato un'email con il link per reimpostare la password.");
+    } catch (e) {
+      setError('Errore: ' + e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const submit = (e) => {
     e?.preventDefault?.();
     if (mode === 'login') handleLogin();
-    else handleSignup();
+    else if (mode === 'signup') handleSignup();
+    else handleReset();
+  };
+
+  const cambiaMode = (nuovaMode) => {
+    setMode(nuovaMode);
+    setError('');
+    setInfo('');
   };
 
   const inputStyle = {
@@ -436,18 +474,27 @@ function AuthScreen() {
         </div>
 
         <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '20px' }}>
-          <div style={{ display: 'flex', gap: '4px', background: '#09090b', padding: '4px', borderRadius: '12px', marginBottom: '20px' }}>
-            <button
-              type="button"
-              onClick={() => { setMode('login'); setError(''); setInfo(''); }}
-              style={{ flex: 1, padding: '8px', borderRadius: '8px', fontSize: '12px', fontWeight: 'bold', border: 'none', cursor: 'pointer', background: mode === 'login' ? '#ef4444' : 'transparent', color: mode === 'login' ? 'white' : '#a1a1aa' }}
-            >Accedi</button>
-            <button
-              type="button"
-              onClick={() => { setMode('signup'); setError(''); setInfo(''); }}
-              style={{ flex: 1, padding: '8px', borderRadius: '8px', fontSize: '12px', fontWeight: 'bold', border: 'none', cursor: 'pointer', background: mode === 'signup' ? '#ef4444' : 'transparent', color: mode === 'signup' ? 'white' : '#a1a1aa' }}
-            >Registrati</button>
-          </div>
+          {mode !== 'reset' && (
+            <div style={{ display: 'flex', gap: '4px', background: '#09090b', padding: '4px', borderRadius: '12px', marginBottom: '20px' }}>
+              <button
+                type="button"
+                onClick={() => cambiaMode('login')}
+                style={{ flex: 1, padding: '8px', borderRadius: '8px', fontSize: '12px', fontWeight: 'bold', border: 'none', cursor: 'pointer', background: mode === 'login' ? '#ef4444' : 'transparent', color: mode === 'login' ? 'white' : '#a1a1aa' }}
+              >Accedi</button>
+              <button
+                type="button"
+                onClick={() => cambiaMode('signup')}
+                style={{ flex: 1, padding: '8px', borderRadius: '8px', fontSize: '12px', fontWeight: 'bold', border: 'none', cursor: 'pointer', background: mode === 'signup' ? '#ef4444' : 'transparent', color: mode === 'signup' ? 'white' : '#a1a1aa' }}
+              >Registrati</button>
+            </div>
+          )}
+
+          {mode === 'reset' && (
+            <>
+              <h1 style={{ fontSize: '16px', fontWeight: 'bold', margin: '0 0 4px' }}>Recupera password</h1>
+              <p style={{ fontSize: '12px', color: '#a1a1aa', margin: '0 0 16px' }}>Inserisci la tua email per ricevere il link di reset.</p>
+            </>
+          )}
 
           <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             {mode === 'signup' && (
@@ -472,10 +519,22 @@ function AuthScreen() {
               <label style={labelStyle}>Email</label>
               <input type="email" value={email} onChange={e => setEmail(e.target.value)} style={inputStyle} required autoCapitalize="none" autoCorrect="off" />
             </div>
-            <div>
-              <label style={labelStyle}>Password</label>
-              <input type="password" value={password} onChange={e => setPassword(e.target.value)} style={inputStyle} required minLength={6} />
-            </div>
+            {mode !== 'reset' && (
+              <div>
+                <label style={labelStyle}>Password</label>
+                <input type="password" value={password} onChange={e => setPassword(e.target.value)} style={inputStyle} required minLength={6} />
+              </div>
+            )}
+
+            {mode === 'login' && (
+              <button
+                type="button"
+                onClick={() => cambiaMode('reset')}
+                style={{ background: 'none', border: 'none', color: '#a1a1aa', fontSize: '12px', textAlign: 'right', cursor: 'pointer', padding: 0, marginTop: '-4px' }}
+              >
+                Password dimenticata?
+              </button>
+            )}
 
             {error && (
               <div style={{ fontSize: '12px', color: '#fca5a5', background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: '8px', padding: '10px', wordBreak: 'break-word' }}>
@@ -493,15 +552,123 @@ function AuthScreen() {
               disabled={loading}
               style={{ width: '100%', padding: '12px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer', opacity: loading ? 0.5 : 1 }}
             >
-              {loading ? 'Attendere...' : (mode === 'login' ? 'Accedi' : 'Registrati')}
+              {loading ? 'Attendere...' : mode === 'login' ? 'Accedi' : mode === 'signup' ? 'Registrati' : 'Invia link'}
             </button>
+
+            {mode === 'reset' && (
+              <button
+                type="button"
+                onClick={() => cambiaMode('login')}
+                style={{ width: '100%', background: 'none', border: 'none', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer', padding: '4px 0' }}
+              >
+                Torna al login
+              </button>
+            )}
           </form>
         </div>
 
         <div style={{ textAlign: 'center', fontSize: '10px', color: '#71717a', marginTop: '16px' }}>
           {mode === 'login'
             ? 'Sei un nuovo cliente? Usa il codice invito che ti ha mandato il coach.'
-            : 'Hai bisogno di un codice invito per registrarti come atleta.'}
+            : mode === 'signup'
+              ? 'Hai bisogno di un codice invito per registrarti come atleta.'
+              : ''}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Schermata mostrata dopo che l'utente ha cliccato il link "password dimenticata" ricevuto via
+// email: Supabase apre una sessione di recupero (evento PASSWORD_RECOVERY, intercettata sopra)
+// valida solo per impostare una nuova password, non per usare subito l'app.
+function ImpostaNuovaPassword({ onCompletato }) {
+  const [password, setPassword] = useState('');
+  const [conferma, setConferma] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const inputStyle = {
+    width: '100%',
+    background: '#27272a',
+    border: '1px solid #3f3f46',
+    borderRadius: '8px',
+    padding: '10px 12px',
+    fontSize: '14px',
+    color: 'white',
+    outline: 'none',
+    boxSizing: 'border-box',
+  };
+  const labelStyle = {
+    fontSize: '10px',
+    textTransform: 'uppercase',
+    letterSpacing: '0.15em',
+    color: 'white',
+    fontWeight: 'bold',
+    marginBottom: '6px',
+    display: 'block',
+  };
+
+  const handleSubmit = async (e) => {
+    e?.preventDefault?.();
+    if (!password || !conferma) {
+      setError('Compila entrambi i campi.');
+      return;
+    }
+    if (password !== conferma) {
+      setError('Le password non coincidono.');
+      return;
+    }
+    setError(''); setLoading(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw error;
+      onCompletato();
+    } catch (e2) {
+      setError('Errore: ' + e2.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div style={{ minHeight: '100vh', background: '#09090b', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', fontFamily: 'Manrope, sans-serif' }}>
+      <div style={{ width: '100%', maxWidth: '380px' }}>
+        <div style={{ textAlign: 'center', marginBottom: '32px' }}>
+          <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.25em', color: '#ef4444', fontWeight: 'bold', marginBottom: '8px' }}>Preparatore</div>
+          <h1 style={{ fontFamily: 'Bebas Neue, sans-serif', fontSize: '48px', lineHeight: 0.9, letterSpacing: '0.02em', margin: 0 }}>
+            ALESSANDRO<br />GIANELLA
+          </h1>
+        </div>
+
+        <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '20px' }}>
+          <h2 style={{ fontSize: '16px', fontWeight: 'bold', margin: '0 0 4px' }}>Imposta nuova password</h2>
+          <p style={{ fontSize: '12px', color: '#a1a1aa', margin: '0 0 16px' }}>Scegli la nuova password per il tuo account.</p>
+
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div>
+              <label style={labelStyle}>Nuova password</label>
+              <input type="password" value={password} onChange={e => setPassword(e.target.value)} style={inputStyle} required minLength={6} placeholder="••••••••" />
+            </div>
+            <div>
+              <label style={labelStyle}>Conferma password</label>
+              <input type="password" value={conferma} onChange={e => setConferma(e.target.value)} style={inputStyle} required minLength={6} placeholder="••••••••" />
+            </div>
+
+            {error && (
+              <div style={{ fontSize: '12px', color: '#fca5a5', background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: '8px', padding: '10px', wordBreak: 'break-word' }}>
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              style={{ width: '100%', padding: '12px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer', opacity: loading ? 0.5 : 1 }}
+            >
+              {loading ? 'Attendere...' : 'Salva password'}
+            </button>
+          </form>
         </div>
       </div>
     </div>
