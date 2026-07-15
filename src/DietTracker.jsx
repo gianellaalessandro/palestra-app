@@ -436,7 +436,7 @@ const FOODS = [
   { n: 'Acqua tonica', cat: 'bevande', kcal: 34, p: 0, c: 8.5, sugars: 8.5, f: 0, sat: 0, fiber: 0, salt: 0.01 },
   { n: 'Aranciata', cat: 'bevande', kcal: 42, p: 0, c: 10.5, sugars: 10.5, f: 0, sat: 0, fiber: 0, salt: 0.01 },
   { n: 'Tè freddo (zuccherato)', cat: 'bevande', kcal: 32, p: 0, c: 8, sugars: 7.5, f: 0, sat: 0, fiber: 0, salt: 0.01 },
-  { n: 'Caffè (senza zucchero)', cat: 'bevande', kcal: 2, p: 0.1, c: 0, sugars: 0, f: 0, sat: 0, fiber: 0, salt: 0.001 },
+  { n: 'Caffè (senza zucchero)', cat: 'bevande', kcal: 2, p: 0.1, c: 0, sugars: 0, f: 0, sat: 0, fiber: 0, salt: 0.001, unit: 'tazzina da caffè', unitGrams: 30 },
   { n: 'Bevanda isotonica', cat: 'bevande', kcal: 24, p: 0, c: 6, sugars: 6, f: 0, sat: 0, fiber: 0, salt: 0.1 },
   { n: 'Vino spumante / prosecco', cat: 'bevande', kcal: 76, p: 0.2, c: 1.5, sugars: 1.5, f: 0, sat: 0, fiber: 0, salt: 0.01 },
   { n: 'Amaro (superalcolico)', cat: 'bevande', kcal: 250, p: 0, c: 25, sugars: 25, f: 0, sat: 0, fiber: 0, salt: 0.01 },
@@ -974,6 +974,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(null);
   const [grams, setGrams] = useState('');
+  const [unitQty, setUnitQty] = useState('1');
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1239,9 +1240,27 @@ export default function DietTracker({ userId, coachId, onClose }) {
 
   const selectFood = (food) => {
     setSelected(food);
-    setGrams('');
+    if (food.unit && food.unitGrams) {
+      setUnitQty('1');
+      setGrams(String(food.unitGrams));
+    } else {
+      setUnitQty('1');
+      setGrams('');
+    }
     const q = query.trim();
     if (q.length >= 3) setRecentSearches(saveRecentSearch(userId, q));
+  };
+
+  const changeUnitQty = (val) => {
+    setUnitQty(val);
+    const n = parseFloat(val);
+    setGrams(n > 0 ? String(Math.round(n * selected.unitGrams * 100) / 100) : '');
+  };
+
+  const pluralizeUnit = (unit) => {
+    const [first, ...rest] = unit.split(' ');
+    const firstPlural = first.endsWith('a') ? first.slice(0, -1) + 'e' : first;
+    return [firstPlural, ...rest].join(' ');
   };
 
   const handleScanResult = (food) => {
@@ -1321,7 +1340,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
       sugars: preview.sugars ?? null, saturated_fat: preview.sat ?? null, fiber: preview.fiber ?? null, salt: preview.salt ?? null,
       note: note.trim() || null,
     });
-    setSelected(null); setGrams(''); setQuery(''); setNote(''); setSaving(false);
+    setSelected(null); setGrams(''); setUnitQty('1'); setQuery(''); setNote(''); setSaving(false);
     loadEntries(); loadHistory();
   };
 
@@ -1527,14 +1546,24 @@ export default function DietTracker({ userId, coachId, onClose }) {
                     {favoriteKeys.has(foodKey(selected)) ? '★' : '☆'}
                   </button>
                 </div>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', margin: '10px 0 12px' }}>
-                  <input type="number" value={grams} onChange={e => setGrams(e.target.value)} placeholder="Grammi" autoFocus style={{ ...inputStyle, flex: 1 }} />
-                  <span style={{ fontSize: '13px', color: '#a1a1aa' }}>g</span>
-                </div>
+                {selected.unit ? (
+                  <div style={{ margin: '10px 0 12px' }}>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <input type="number" value={unitQty} onChange={e => changeUnitQty(e.target.value)} placeholder="Quantità" autoFocus style={{ ...inputStyle, flex: 1 }} />
+                      <span style={{ fontSize: '13px', color: '#a1a1aa' }}>{parseFloat(unitQty) === 1 ? selected.unit : pluralizeUnit(selected.unit)}</span>
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#71717a', marginTop: '4px' }}>≈ {grams || 0} g ({selected.unitGrams} g a {selected.unit})</div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', margin: '10px 0 12px' }}>
+                    <input type="number" value={grams} onChange={e => setGrams(e.target.value)} placeholder="Grammi" autoFocus style={{ ...inputStyle, flex: 1 }} />
+                    <span style={{ fontSize: '13px', color: '#a1a1aa' }}>g</span>
+                  </div>
+                )}
                 <NutritionTable food={selected} portion={preview} />
                 <input value={note} onChange={e => setNote(e.target.value)} placeholder="Nota per il coach (opzionale)" style={{ ...inputStyle, marginTop: '12px' }} />
                 <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
-                  <button onClick={() => { setSelected(null); setGrams(''); setQuery(''); setNote(''); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
+                  <button onClick={() => { setSelected(null); setGrams(''); setUnitQty('1'); setQuery(''); setNote(''); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
                   <button onClick={addEntry} disabled={!preview || saving} style={{ flex: 2, padding: '10px', background: '#ef4444', border: 'none', borderRadius: '8px', color: 'white', fontSize: '13px', fontWeight: 'bold', cursor: 'pointer', opacity: (!preview || saving) ? 0.4 : 1 }}>Aggiungi</button>
                 </div>
               </div>
