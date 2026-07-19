@@ -102,6 +102,56 @@ export function computeLoggedIntakeAverages(foodLogRows, days = 28) {
   };
 }
 
+// Valuta l'ultima settimana di diario alimentare rispetto agli obiettivi impostati dal coach
+// (nutrition_targets), non al TDEE stimato: qui l'obiettivo è già un numero concreto scelto dal
+// coach per quel cliente, quindi il confronto diretto è più utile e non richiede dati
+// antropometrici (peso/altezza/età) che il contacalorie non ha bisogno di chiedere. Stesso stile
+// di generateRecommendations: ogni messaggio porta i numeri reali che l'hanno generato (basis).
+const WEEKLY_GOOD_DAYS = 5; // giorni loggati su 7 per considerare la settimana "tracciata bene"
+const WEEKLY_KCAL_MARGIN = 150; // kcal/giorno di scarto tollerato prima di segnalare surplus/deficit
+const WEEKLY_PROTEIN_MARGIN = 0.85; // sotto l'85% del target proteico: da correggere
+export function assessWeeklyDietReport({ avgKcal, avgProtein, daysLogged, targetKcal, targetProtein }) {
+  const messages = [];
+  if (!daysLogged) {
+    messages.push({ id: 'nessun-dato', severity: 'info', message: 'Nessun pasto registrato questa settimana: non c\'è ancora nulla su cui basare un consiglio.' });
+    return messages;
+  }
+  if (daysLogged < WEEKLY_GOOD_DAYS) {
+    messages.push({
+      id: 'pochi-giorni-loggati', severity: 'warning',
+      message: `Pasti registrati solo ${daysLogged} giorni su 7: logga ogni giorno per un quadro più affidabile.`,
+      basis: { daysLogged },
+    });
+  }
+  if (targetKcal != null && avgKcal != null) {
+    const diff = Math.round(avgKcal - targetKcal);
+    if (Math.abs(diff) > WEEKLY_KCAL_MARGIN) {
+      messages.push({
+        id: diff > 0 ? 'kcal-sopra-target' : 'kcal-sotto-target', severity: 'action',
+        message: diff > 0
+          ? `Kcal medie (${avgKcal}) sopra il target (${targetKcal}) di circa ${diff}/giorno: valuta di ridurre leggermente le porzioni.`
+          : `Kcal medie (${avgKcal}) sotto il target (${targetKcal}) di circa ${Math.abs(diff)}/giorno: valuta di aumentare leggermente le porzioni.`,
+        basis: { avgKcal, targetKcal, diff },
+      });
+    }
+  }
+  if (targetProtein != null && avgProtein != null && avgProtein < targetProtein * WEEKLY_PROTEIN_MARGIN) {
+    messages.push({
+      id: 'proteine-basse', severity: 'action',
+      message: `Proteine medie (${avgProtein}g) sotto il target (${targetProtein}g): aggiungi una fonte proteica nei prossimi pasti.`,
+      basis: { avgProtein, targetProtein },
+    });
+  }
+  if (messages.length === 0 && daysLogged >= WEEKLY_GOOD_DAYS) {
+    messages.push({
+      id: 'settimana-in-linea', severity: 'positive',
+      message: 'Settimana in linea con gli obiettivi: kcal e proteine nella norma, buona costanza nel registrare i pasti. Continua così.',
+      basis: { daysLogged, avgKcal, targetKcal },
+    });
+  }
+  return messages;
+}
+
 // Bilancio calorico giornaliero implicito dal trend di peso reale, indipendente dal diario:
 // 1 kg di variazione di massa corporea ≈ 7700 kcal (approssimazione standard, stessa usata da
 // strumenti come MacroFactor per validare il self-report).

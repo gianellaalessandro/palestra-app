@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from './supabase.js';
+import { computeLoggedIntakeAverages, assessWeeklyDietReport } from './coachAdvisor.js';
 
 // Decodifica barcode lato JS (funziona su tutti i browser, incluso Safari/iOS dove l'API
 // nativa BarcodeDetector non esiste) invece di affidarsi solo a window.BarcodeDetector.
@@ -1061,6 +1062,73 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
     </div>
   );
 }
+
+// Riepilogo degli ultimi 7 giorni di diario alimentare, con i consigli generati dal motore del
+// Coach AI (coachAdvisor.js): stessi numeri usati per calcolare il rapporto, mai un giudizio
+// generico. "Giorni loggati" conta le date distinte con almeno un pasto registrato, non i giorni
+// di calendario passati: un cliente che ha iniziato da 3 giorni vedrà correttamente "3 su 7".
+function WeeklyReportModal({ report, loading, targets, onClose }) {
+  const severityStyle = {
+    action: { color: '#f87171', icon: '⚠' },
+    warning: { color: '#fbbf24', icon: '⚠' },
+    positive: { color: '#4ade80', icon: '✓' },
+    info: { color: '#a1a1aa', icon: 'ℹ' },
+  };
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 10001, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }} onClick={onClose}>
+      <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '480px', maxHeight: '85vh', overflowY: 'auto', background: '#18181b', borderRadius: '20px 20px 0 0', padding: '20px', fontFamily: 'Manrope, sans-serif' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+          <div style={{ fontSize: '16px', fontWeight: 'bold' }}>📊 Report settimanale</div>
+          <button onClick={onClose} style={{ background: '#27272a', border: 'none', color: 'white', width: '32px', height: '32px', borderRadius: '8px', fontSize: '16px', cursor: 'pointer' }}>✕</button>
+        </div>
+        <div style={{ fontSize: '11px', color: '#71717a', marginBottom: '16px' }}>Ultimi 7 giorni</div>
+
+        {loading && <div style={{ color: '#a1a1aa', fontSize: '13px', padding: '20px 0', textAlign: 'center' }}>Calcolo in corso...</div>}
+
+        {!loading && report && (
+          <>
+            <div style={{ display: 'flex', gap: '10px', marginBottom: '16px' }}>
+              <div style={{ flex: 1, background: '#27272a', borderRadius: '12px', padding: '12px', textAlign: 'center' }}>
+                <div style={{ fontSize: '22px', fontWeight: 'bold' }}>{report.daysLogged}/7</div>
+                <div style={{ fontSize: '9px', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#a1a1aa', marginTop: '2px' }}>Giorni loggati</div>
+              </div>
+              <div style={{ flex: 1, background: '#27272a', borderRadius: '12px', padding: '12px', textAlign: 'center' }}>
+                <div style={{ fontSize: '22px', fontWeight: 'bold' }}>{report.avgKcal ?? '—'}</div>
+                <div style={{ fontSize: '9px', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#a1a1aa', marginTop: '2px' }}>Kcal medie{targets?.kcal ? ` / ${targets.kcal}` : ''}</div>
+              </div>
+            </div>
+            {report.avgProtein != null && (
+              <div style={{ display: 'flex', gap: '8px', marginBottom: '18px' }}>
+                {macroMini('Proteine', report.avgProtein, targets?.protein)}
+                {macroMini('Carboidrati', report.avgCarbs, targets?.carbs)}
+                {macroMini('Grassi', report.avgFat, targets?.fats)}
+              </div>
+            )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {report.messages.map(m => {
+                const s = severityStyle[m.severity] || severityStyle.info;
+                return (
+                  <div key={m.id} style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', background: '#27272a', borderRadius: '10px', padding: '12px', borderLeft: `3px solid ${s.color}` }}>
+                    <span style={{ color: s.color, fontSize: '13px', flexShrink: 0 }}>{s.icon}</span>
+                    <span style={{ fontSize: '13px', color: '#d4d4d8', lineHeight: 1.4 }}>{m.message}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+function macroMini(label, value, target) {
+  return (
+    <div style={{ flex: 1, background: '#27272a', borderRadius: '10px', padding: '8px', textAlign: 'center' }}>
+      <div style={{ fontSize: '14px', fontWeight: 'bold' }}>{value ?? '—'}g{target ? <span style={{ fontSize: '10px', color: '#71717a' }}>/{target}g</span> : ''}</div>
+      <div style={{ fontSize: '8px', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#a1a1aa', marginTop: '2px' }}>{label}</div>
+    </div>
+  );
+}
 // Pannello nutrizionale in stile etichetta UE: valori sempre per 100g, più una colonna "porzione"
 // quando i grammi sono stati inseriti. I nutrienti extra (vitamine/minerali) sono nascosti dietro
 // un accordion e compaiono solo per gli alimenti che li forniscono davvero (quasi solo Open Food Facts).
@@ -1169,12 +1237,41 @@ export default function DietTracker({ userId, coachId, onClose }) {
   const [hasMoreOnline, setHasMoreOnline] = useState(false);
   const [loadingMoreOnline, setLoadingMoreOnline] = useState(false);
 
-  const date = todayStr();
+  // Stato, non un semplice calcolo: senza questo, un cliente che lascia il contacalorie aperto
+  // a cavallo della mezzanotte continuerebbe a loggare sul giorno di ieri finché non ricarica la
+  // pagina, perché nessun re-render avviene da solo al passare delle ore. I dati dei giorni
+  // passati non vengono mai cancellati (restano in food_log): solo la vista "oggi" avanza.
+  const [date, setDate] = useState(todayStr());
+  useEffect(() => {
+    const id = setInterval(() => setDate(d => (d === todayStr() ? d : todayStr())), 60000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     supabase.from('nutrition_targets').select('*').eq('athlete_id', userId).maybeSingle()
       .then(({ data }) => setTargets(data || null));
   }, [userId]);
+
+  const [showWeeklyReport, setShowWeeklyReport] = useState(false);
+  const [weeklyReport, setWeeklyReport] = useState(null);
+  const [loadingWeeklyReport, setLoadingWeeklyReport] = useState(false);
+
+  // Report settimanale: riusa lo stesso motore del Coach AI (computeLoggedIntakeAverages e la
+  // nuova assessWeeklyDietReport in coachAdvisor.js) per dire al cliente, con i numeri reali
+  // degli ultimi 7 giorni, cosa ha fatto bene o cosa correggere rispetto al target del coach.
+  const loadWeeklyReport = async () => {
+    setLoadingWeeklyReport(true);
+    const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+    const { data: rows, error } = await supabase.from('food_log').select('kcal,protein,carbs,fat,log_date').eq('user_id', userId).gte('log_date', since);
+    if (error) { console.error('Errore caricamento report settimanale:', error); setLoadingWeeklyReport(false); return; }
+    const intake = computeLoggedIntakeAverages(rows || [], 7);
+    const messages = assessWeeklyDietReport({
+      avgKcal: intake.avgKcal, avgProtein: intake.avgProtein, daysLogged: intake.daysLogged,
+      targetKcal: targets?.kcal ?? null, targetProtein: targets?.protein ?? null,
+    });
+    setWeeklyReport({ ...intake, messages });
+    setLoadingWeeklyReport(false);
+  };
 
   const loadFavorites = () => {
     supabase.from('food_favorites').select('*').eq('user_id', userId).order('created_at', { ascending: false })
@@ -1565,7 +1662,16 @@ export default function DietTracker({ userId, coachId, onClose }) {
           <div style={{ fontSize: '16px', fontWeight: 'bold', letterSpacing: '0.05em' }}>🍎 LA MIA DIETA</div>
           <div style={{ fontSize: '11px', color: '#a1a1aa' }}>Oggi · {fmtDate(date)}</div>
         </div>
+        <button onClick={() => { setShowWeeklyReport(true); loadWeeklyReport(); }} title="Report settimanale" style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '16px', cursor: 'pointer', flexShrink: 0 }}>📊</button>
       </div>
+      {showWeeklyReport && (
+        <WeeklyReportModal
+          report={weeklyReport}
+          loading={loadingWeeklyReport}
+          targets={targets}
+          onClose={() => setShowWeeklyReport(false)}
+        />
+      )}
       <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
         <div style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.15) 0%, rgba(239,68,68,0.05) 100%)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '16px', padding: '20px', marginBottom: '20px' }}>
           <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#a1a1aa', marginBottom: '4px', textAlign: 'center' }}>Totale di oggi</div>
