@@ -12,18 +12,32 @@ export const ACTIVITY_MULTIPLIERS = {
   molto_attivo: 1.9,
 };
 
+// Range plausibili per un adulto reale: filtrano dati corrotti/errori di battitura (peso
+// negativo, data di nascita nel futuro, uno zero di troppo) prima che possano produrre un BMR
+// "plausibile" ma in realtà calcolato su un input impossibile — mai un numero senza aver
+// verificato che l'input stesso abbia senso.
+const PLAUSIBLE_RANGE = { weightKg: [20, 300], heightCm: [100, 250], age: [10, 120], leanMassKg: [10, 150] };
+const inPlausibleRange = (v, key) => v != null && Number.isFinite(v) && v >= PLAUSIBLE_RANGE[key][0] && v <= PLAUSIBLE_RANGE[key][1];
+
 // Mifflin-St Jeor (standard, richiede solo peso/altezza/età/sesso) oppure Katch-McArdle
 // (più precisa per popolazioni allenate) quando è disponibile la massa magra da un'ultima
-// misurazione impedenziometrica. Nessun default indovinato: se mancano i dati minimi, null.
+// misurazione impedenziometrica. Nessun default indovinato: se mancano i dati minimi, o non sono
+// in un range umano plausibile, o il sesso non è riconoscibile come M/F (Mifflin-St Jeor richiede
+// un sesso binario: non esiste un default onesto da assumere per "Altro"/non specificato), null.
 export function estimateBMR({ weightKg, heightCm, age, gender, leanMassKg }) {
-  if (leanMassKg != null && leanMassKg > 0) {
-    return { bmr: Math.round(370 + 21.6 * leanMassKg), formula: 'katch-mcardle' };
+  const leanMass = leanMassKg != null ? Number(leanMassKg) : null;
+  if (inPlausibleRange(leanMass, 'leanMassKg')) {
+    return { bmr: Math.round(370 + 21.6 * leanMass), formula: 'katch-mcardle' };
   }
-  if (weightKg == null || heightCm == null || age == null || !gender) return null;
-  const base = 10 * weightKg + 6.25 * heightCm - 5 * age;
-  const bmr = gender === 'F' || gender === 'female' || gender === 'donna'
-    ? base - 161
-    : base + 5;
+  const weight = weightKg != null ? Number(weightKg) : null;
+  const height = heightCm != null ? Number(heightCm) : null;
+  const ageNum = age != null ? Number(age) : null;
+  if (!inPlausibleRange(weight, 'weightKg') || !inPlausibleRange(height, 'heightCm') || !inPlausibleRange(ageNum, 'age')) return null;
+  const isFemale = gender === 'F' || gender === 'female' || gender === 'donna';
+  const isMale = gender === 'M' || gender === 'male' || gender === 'uomo';
+  if (!isFemale && !isMale) return null;
+  const base = 10 * weight + 6.25 * height - 5 * ageNum;
+  const bmr = isFemale ? base - 161 : base + 5;
   return { bmr: Math.round(bmr), formula: 'mifflin-st-jeor' };
 }
 
@@ -241,7 +255,6 @@ export function generateRecommendations({ fase, weightTrend, tdee, avgLoggedKcal
     });
   }
   if (weightTrend && tdee != null && avgLoggedKcal != null) {
-    const [minPct, maxPct] = fase === 'cut' ? WEEKLY_PCT_RANGE.cut : WEEKLY_PCT_RANGE.bulk;
     if (fase === 'bulk' && weightTrend.direction === 'stabile' && weightTrend.weeksOfData >= 3) {
       recs.push({
         id: 'bulk-plateau', severity: 'action',
@@ -256,7 +269,7 @@ export function generateRecommendations({ fase, weightTrend, tdee, avgLoggedKcal
         basis: { weeksOfData: weightTrend.weeksOfData, avgLoggedKcal, tdee },
       });
     }
-    if (fase === 'cut' && weightTrend.pctPerWeek < WEEKLY_PCT_RANGE.cut[1] * 1.6) {
+    if (fase === 'cut' && weightTrend.pctPerWeek < WEEKLY_PCT_RANGE.cut[0] * 1.6) {
       recs.push({
         id: 'cut-troppo-veloce', severity: 'warning',
         message: `Il calo di peso è di circa ${Math.abs(weightTrend.pctPerWeek)}%/settimana, sopra il range consigliato (0.5-1%): aumenta leggermente le calorie per preservare la massa magra.`,
@@ -299,15 +312,21 @@ export function generateRecommendations({ fase, weightTrend, tdee, avgLoggedKcal
 // Elenco esplicito dei campi obbligatori ancora mancanti, per mostrare all'utente esattamente
 // cosa compilare invece di un generico "dati insufficienti". Se è disponibile la massa magra
 // (Katch-McArdle), peso/altezza/età/sesso non sono più indispensabili per il BMR — restano
-// comunque utili altrove (trend di peso, ecc.) ma non bloccano il calcolo del TDEE.
+// comunque utili altrove (trend di peso, ecc.) ma non bloccano il calcolo del TDEE. Usa le stesse
+// soglie di plausibilità e lo stesso riconoscimento binario del sesso di estimateBMR: se un campo
+// è fuori range o il sesso non è riconoscibile, va segnalato come mancante allo stesso modo, non
+// solo quando è letteralmente vuoto — altrimenti "TDEE non calcolabile" comparirebbe senza dire
+// perché (es. sesso "Altro": non vuoto, ma comunque inutilizzabile da Mifflin-St Jeor).
 export function computeMissingRequiredFields({ weightKg, heightCm, age, gender, activityLevel, leanMassKg }) {
   const missing = [];
-  const hasLeanMass = leanMassKg != null && leanMassKg > 0;
+  const hasLeanMass = inPlausibleRange(leanMassKg != null ? Number(leanMassKg) : null, 'leanMassKg');
   if (!hasLeanMass) {
-    if (weightKg == null) missing.push('peso');
-    if (heightCm == null) missing.push('altezza');
-    if (age == null) missing.push('data di nascita');
-    if (!gender) missing.push('sesso');
+    if (!inPlausibleRange(weightKg != null ? Number(weightKg) : null, 'weightKg')) missing.push('peso');
+    if (!inPlausibleRange(heightCm != null ? Number(heightCm) : null, 'heightCm')) missing.push('altezza');
+    if (!inPlausibleRange(age != null ? Number(age) : null, 'age')) missing.push('data di nascita');
+    const isFemale = gender === 'F' || gender === 'female' || gender === 'donna';
+    const isMale = gender === 'M' || gender === 'male' || gender === 'uomo';
+    if (!isFemale && !isMale) missing.push('sesso');
   }
   if (!activityLevel) missing.push('livello di attività');
   return missing;

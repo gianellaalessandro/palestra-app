@@ -45,6 +45,10 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
       setCheckIns(ci || []);
       const now = Date.now();
       const active = (wk || []).filter(w => !w.expires_at || new Date(w.expires_at).getTime() > now);
+      // Stesso criterio di scelta di CoachAdvisorTab.jsx (ordina per updated_at/created_at più
+      // recente): se esistessero più schede attive contemporaneamente, coach e atleta devono
+      // vedere lo stesso "activeWorkout", non uno scelto in base a un ordine diverso.
+      active.sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at));
       setActiveWorkout(active[0] || null);
       setLoading(false);
     };
