@@ -182,12 +182,19 @@ export function estimateImpliedBalance(kgPerWeek) {
 // "reale > loggato" è sottostima — il caso opposto (si logga più di quanto il trend reale implichi)
 // non ha una spiegazione univoca (TDEE stimato per difetto, dispendio più alto del previsto, ecc.)
 // e non viene segnalato come sottostima.
+// Due soglie invece di una: uno scarto ampio (probabilmente manca un pasto intero) merita un
+// avviso deciso, uno scarto piccolo ma sistematico (probabilmente manca una voce minore: un
+// condimento, una bevanda) merita solo un promemoria leggero, non lo stesso allarme.
+const UNDERREPORTING_GAP_KCAL = 400;
+const MILD_UNDERREPORTING_GAP_KCAL = 200;
 export function assessLoggingReliability({ impliedBalance, avgLoggedKcal, tdee, daysLogged, totalWindowDays }) {
   if (daysLogged == null || totalWindowDays == null || daysLogged / totalWindowDays < 0.5) return 'dati_insufficienti';
   if (impliedBalance == null || avgLoggedKcal == null || tdee == null) return 'dati_insufficienti';
   const loggedBalance = avgLoggedKcal - tdee;
   const gap = impliedBalance - loggedBalance;
-  return gap > 400 ? 'probabile_sottostima' : 'coerente';
+  if (gap > UNDERREPORTING_GAP_KCAL) return 'probabile_sottostima';
+  if (gap > MILD_UNDERREPORTING_GAP_KCAL) return 'possibile_lieve_sottostima';
+  return 'coerente';
 }
 
 // % giorni con almeno un pasto loggato + % sessioni fatte vs pianificate, media pesata.
@@ -253,6 +260,12 @@ export function generateRecommendations({ fase, weightTrend, tdee, avgLoggedKcal
       message: 'Il peso reale implica un bilancio calorico diverso da quello che risulta dal diario: probabilmente non viene loggato tutto quello che si mangia.',
       basis: { avgLoggedKcal, tdee },
     });
+  } else if (loggingReliability === 'possibile_lieve_sottostima') {
+    recs.push({
+      id: 'diario-lieve-incompleto', severity: 'info',
+      message: 'Il peso reale implica un bilancio leggermente diverso da quello loggato: potrebbe mancare qualche voce minore (condimenti, bevande, snack). Non è ancora un problema serio, ma da tenere d\'occhio.',
+      basis: { avgLoggedKcal, tdee },
+    });
   }
   if (weightTrend && tdee != null && avgLoggedKcal != null) {
     if (fase === 'bulk' && weightTrend.direction === 'stabile' && weightTrend.weeksOfData >= 3) {
@@ -280,6 +293,24 @@ export function generateRecommendations({ fase, weightTrend, tdee, avgLoggedKcal
       recs.push({
         id: 'bulk-troppo-veloce', severity: 'warning',
         message: `L'aumento di peso è di circa ${weightTrend.pctPerWeek}%/settimana, sopra il range consigliato per una crescita muscolare pulita (0.25-0.5%): riduci leggermente le calorie.`,
+        basis: { pctPerWeek: weightTrend.pctPerWeek },
+      });
+    }
+    // Zona intermedia tra "range ottimale" e soglia d'allarme: né in linea né abbastanza veloce
+    // da giustificare un'azione, ma merita comunque un promemoria informativo invece di restare
+    // silenziosa (mutualmente esclusiva con gli avvisi "troppo veloce" sopra: confini adiacenti,
+    // mai sovrapposti).
+    if (fase === 'cut' && weightTrend.pctPerWeek < WEEKLY_PCT_RANGE.cut[0] && weightTrend.pctPerWeek >= WEEKLY_PCT_RANGE.cut[0] * 1.6) {
+      recs.push({
+        id: 'cut-leggermente-veloce', severity: 'info',
+        message: `Il calo di peso è di circa ${Math.abs(weightTrend.pctPerWeek)}%/settimana, leggermente sopra il range ottimale (0.5-1%): non è ancora un problema, ma tienilo d'occhio nelle prossime settimane.`,
+        basis: { pctPerWeek: weightTrend.pctPerWeek },
+      });
+    }
+    if (fase === 'bulk' && weightTrend.pctPerWeek > WEEKLY_PCT_RANGE.bulk[1] && weightTrend.pctPerWeek <= WEEKLY_PCT_RANGE.bulk[1] * 1.6) {
+      recs.push({
+        id: 'bulk-leggermente-sopra', severity: 'info',
+        message: `L'aumento di peso è di circa ${weightTrend.pctPerWeek}%/settimana, leggermente sopra il range ottimale per una crescita pulita (0.25-0.5%): non è ancora un problema, ma tienilo d'occhio nelle prossime settimane.`,
         basis: { pctPerWeek: weightTrend.pctPerWeek },
       });
     }
