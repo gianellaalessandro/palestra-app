@@ -389,8 +389,8 @@ function buildPhaseSequence(block) {
   };
 
   if (block?.mode === 'tempo') {
-    const workSec = parseInt(c.workSec) || 40;
-    const restSec = parseInt(c.restSec) || 20;
+    const workSec = Math.max(1, parseInt(c.workSec) || 40);
+    const restSec = Math.max(1, parseInt(c.restSec) || 20);
     // Limite di sicurezza: un valore anomalo (es. uno zero di troppo) non deve generare
     // migliaia di fasi e bloccare il timer live.
     const rounds = Math.min(100, parseInt(c.rounds) || 0);
@@ -407,8 +407,8 @@ function buildPhaseSequence(block) {
   }
 
   if (block?.mode === 'tabata') {
-    const workSec = parseInt(c.workSec) || 20;
-    const restSec = parseInt(c.restSec) || 10;
+    const workSec = Math.max(1, parseInt(c.workSec) || 20);
+    const restSec = Math.max(1, parseInt(c.restSec) || 10);
     const rounds = Math.min(50, Math.max(1, parseInt(c.rounds) || 8));
     const series = Math.min(20, Math.max(1, parseInt(c.series) || 1));
     for (let s = 1; s <= series; s++) {
@@ -430,7 +430,7 @@ function buildPhaseSequence(block) {
   }
 
   if (block?.mode === 'amrap') {
-    phases.push({ type: 'countdown', seconds: parseInt(c.durationSec) || 600, label: 'AMRAP · giri illimitati', kind: 'work' });
+    phases.push({ type: 'countdown', seconds: Math.max(1, parseInt(c.durationSec) || 600), label: 'AMRAP · giri illimitati', kind: 'work' });
     return phases;
   }
 

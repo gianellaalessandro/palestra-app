@@ -57,7 +57,9 @@ export function computeWeightTrend(measurements, windowDays = 28) {
   const windowed = points.filter(p => p.t >= windowStart);
   const usable = windowed.length >= 2 ? windowed : points;
   const spanDays = (usable[usable.length - 1].t - usable[0].t) / 86400000;
-  if (spanDays < 21) return null;
+  // Sia lo span minimo di 3 settimane sia almeno 3 pesate: due sole pesate, anche a distanza di
+  // settimane, non hanno valore statistico (una singola oscillazione di acqua le spiega già).
+  if (spanDays < 21 || usable.length < 3) return null;
 
   const n = usable.length;
   const meanT = usable.reduce((a, p) => a + p.t, 0) / n;
@@ -67,7 +69,8 @@ export function computeWeightTrend(measurements, windowDays = 28) {
   const slopePerMs = den === 0 ? 0 : num / den;
   const kgPerWeek = Math.round(slopePerMs * 86400000 * 7 * 1000) / 1000;
   const baseWeight = usable[0].w;
-  const pctPerWeek = baseWeight > 0 ? Math.round((kgPerWeek / baseWeight) * 1000 * 100) / 100 : 0;
+  // Percentuale settimanale = (kg/settimana ÷ peso base) × 100, arrotondata a 2 decimali.
+  const pctPerWeek = baseWeight > 0 ? Math.round((kgPerWeek / baseWeight) * 100 * 100) / 100 : 0;
   const direction = Math.abs(kgPerWeek) < 0.02 ? 'stabile' : kgPerWeek > 0 ? 'salita' : 'discesa';
   return { kgPerWeek, pctPerWeek, weeksOfData: Math.round((spanDays / 7) * 10) / 10, direction };
 }
@@ -109,13 +112,17 @@ export function estimateImpliedBalance(kgPerWeek) {
 }
 
 // Confronta il bilancio che il peso reale implica con quello che il diario dichiara (kcal
-// medie loggate - TDEE stimato). Se divergono di molto, il diario è probabilmente incompleto:
-// meglio dirlo esplicitamente che generare un consiglio numerico su un dato inaffidabile.
+// medie loggate - TDEE stimato). Se il peso reale implica un bilancio molto più alto di quello
+// loggato (si mangia più di quanto si logga), il diario è probabilmente incompleto: meglio dirlo
+// esplicitamente che generare un consiglio numerico su un dato inaffidabile. Il verso conta: solo
+// "reale > loggato" è sottostima — il caso opposto (si logga più di quanto il trend reale implichi)
+// non ha una spiegazione univoca (TDEE stimato per difetto, dispendio più alto del previsto, ecc.)
+// e non viene segnalato come sottostima.
 export function assessLoggingReliability({ impliedBalance, avgLoggedKcal, tdee, daysLogged, totalWindowDays }) {
   if (daysLogged == null || totalWindowDays == null || daysLogged / totalWindowDays < 0.5) return 'dati_insufficienti';
   if (impliedBalance == null || avgLoggedKcal == null || tdee == null) return 'dati_insufficienti';
   const loggedBalance = avgLoggedKcal - tdee;
-  const gap = Math.abs(loggedBalance - impliedBalance);
+  const gap = impliedBalance - loggedBalance;
   return gap > 400 ? 'probabile_sottostima' : 'coerente';
 }
 

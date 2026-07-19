@@ -6,6 +6,28 @@ const CoachAthleteDiet = lazy(() => import('./CoachAthleteDiet.jsx'));
 
 export const UserContext = React.createContext(null);
 
+function decodeJwtPayload(token) {
+  try {
+    const base64Url = token.split('.')[1];
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    return JSON.parse(atob(padded));
+  } catch {
+    return null;
+  }
+}
+
+// L'evento PASSWORD_RECOVERY viene emesso una sola volta, quando Supabase legge il token dalla
+// URL del link ricevuto via email — un semplice ricaricamento della pagina dopo quel momento (ma
+// prima di aver impostato la nuova password) lo perde per sempre, e senza un altro segnale il
+// coach/atleta si ritroverebbe nell'app normale invece che obbligato a scegliere una password
+// nuova. Il claim "amr" (authentication methods reference) del JWT resta invece marcato
+// "recovery" indipendentemente dai reload, quindi è il controllo che conta davvero.
+function isRecoverySession(session) {
+  const payload = session?.access_token ? decodeJwtPayload(session.access_token) : null;
+  return Array.isArray(payload?.amr) && payload.amr.some(e => e?.method === 'recovery');
+}
+
 function LoadingScreen() {
   return (
     <div style={{ minHeight: '100vh', background: '#09090b', color: '#a1a1aa', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px' }}>
@@ -33,12 +55,13 @@ export default function AuthGate({ children }) {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
+      if (isRecoverySession(session)) setRecuperoPassword(true);
       if (session) loadProfile(session.user.id);
       else setLoading(false);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') setRecuperoPassword(true);
+      if (event === 'PASSWORD_RECOVERY' || isRecoverySession(session)) setRecuperoPassword(true);
       setSession(session);
       if (session) loadProfile(session.user.id);
       else {
@@ -82,7 +105,9 @@ export default function AuthGate({ children }) {
   // Va controllato prima di "!session": il link di recupero crea comunque una sessione
   // (temporanea, valida solo per impostare la nuova password), quindi senza questo controllo
   // l'utente finirebbe dritto nell'app invece che nella schermata "Imposta nuova password".
-  if (recuperoPassword) {
+  // Richiede anche "session" perché ImpostaNuovaPassword può fare signOut() (link scaduto/non
+  // valido): senza questa condizione resterebbe bloccata lì anche a sessione ormai assente.
+  if (recuperoPassword && session) {
     return <ImpostaNuovaPassword onCompletato={() => setRecuperoPassword(false)} />;
   }
 
@@ -149,19 +174,21 @@ function SettingsPanel({ onClose, userId }) {
   }, []);
 
   const loadCodes = async () => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('invitation_codes')
       .select('*')
       .eq('coach_id', userId)
       .order('created_at', { ascending: false });
+    if (error) { console.error('Errore caricamento codici invito:', error); setMsg({ type: 'error', text: 'Errore nel caricamento dei codici, riprova.' }); return; }
     setCodes(data || []);
   };
 
   const loadAthletes = async () => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('profiles')
       .select('*')
       .eq('coach_id', userId);
+    if (error) { console.error('Errore caricamento atleti:', error); return; }
     setAthletes(data || []);
   };
 
@@ -194,14 +221,16 @@ function SettingsPanel({ onClose, userId }) {
 
   const handleDeleteCode = async (id, code) => {
     if (!window.confirm('Eliminare il codice ' + code + '?')) return;
-    await supabase.from('invitation_codes').delete().eq('id', id);
+    const { error } = await supabase.from('invitation_codes').delete().eq('id', id);
+    if (error) { console.error('Errore eliminazione codice invito:', error); setMsg({ type: 'error', text: 'Errore durante l\'eliminazione, riprova.' }); return; }
     loadCodes();
   };
 
   const copyToClipboard = (code) => {
-    navigator.clipboard.writeText(code);
-    setMsg({ type: 'success', text: 'Codice copiato: ' + code });
-    setTimeout(() => setMsg(null), 2000);
+    navigator.clipboard.writeText(code).then(
+      () => { setMsg({ type: 'success', text: 'Codice copiato: ' + code }); setTimeout(() => setMsg(null), 2000); },
+      () => { setMsg({ type: 'error', text: 'Impossibile copiare automaticamente. Codice: ' + code }); }
+    );
   };
 
   const tabBtnStyle = (active) => ({
@@ -588,6 +617,12 @@ function ImpostaNuovaPassword({ onCompletato }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // Se il link di recupero è scaduto o già usato, updateUser fallisce sempre: senza questa via
+  // di uscita l'unico modo per lasciare questa schermata sarebbe un reload della pagina.
+  const handleAnnulla = async () => {
+    await supabase.auth.signOut();
+  };
+
   const inputStyle = {
     width: '100%',
     background: '#27272a',
@@ -667,6 +702,13 @@ function ImpostaNuovaPassword({ onCompletato }) {
               style={{ width: '100%', padding: '12px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer', opacity: loading ? 0.5 : 1 }}
             >
               {loading ? 'Attendere...' : 'Salva password'}
+            </button>
+            <button
+              type="button"
+              onClick={handleAnnulla}
+              style={{ width: '100%', background: 'none', border: 'none', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer', padding: '4px 0' }}
+            >
+              Torna al login
             </button>
           </form>
         </div>

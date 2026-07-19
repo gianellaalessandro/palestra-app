@@ -1017,7 +1017,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
             <div style={{ fontSize: '40px' }}>😕</div>
             <div style={{ color: '#fca5a5', fontSize: '14px', textAlign: 'center', lineHeight: 1.5 }}>Prodotto non trovato.<br/>Inserisci il codice manualmente{notFoundBarcode ? ' oppure aggiungilo tu' : ''}.</div>
             {notFoundBarcode && !showCreateForm && (
-              <button onClick={() => setShowCreateForm(true)} style={{ padding: '10px 20px', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '10px', color: 'white', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+              <button onClick={() => { setNewProduct({ name: '', brand: '', kcal: '', p: '', c: '', f: '' }); setShowCreateForm(true); }} style={{ padding: '10px 20px', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '10px', color: 'white', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
                 + Aggiungi questo prodotto ({notFoundBarcode})
               </button>
             )}
@@ -1038,7 +1038,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
           </div>
           {createError && <div style={{ color: '#fca5a5', fontSize: '12px', marginTop: '8px' }}>{createError}</div>}
           <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
-            <button onClick={() => { setShowCreateForm(false); setCreateError(''); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
+            <button onClick={() => { setShowCreateForm(false); setCreateError(''); setNewProduct({ name: '', brand: '', kcal: '', p: '', c: '', f: '' }); }} style={{ flex: 1, padding: '10px', background: '#27272a', border: 'none', borderRadius: '8px', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
             <button onClick={createProduct} disabled={!newProduct.name.trim() || !(parseFloat(newProduct.kcal) > 0) || creatingProduct}
               style={{ flex: 2, padding: '10px', background: '#ef4444', border: 'none', borderRadius: '8px', color: 'white', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer', opacity: (!newProduct.name.trim() || !(parseFloat(newProduct.kcal) > 0) || creatingProduct) ? 0.4 : 1 }}>
               {creatingProduct ? 'Salvataggio...' : 'Salva e aggiungi'}
@@ -1139,6 +1139,11 @@ function FoodRow({ food, onSelect, onToggleFavorite, isFavorite, useCount }) {
 export default function DietTracker({ userId, coachId, onClose }) {
   const [entries, setEntries] = useState([]);
   const [query, setQuery] = useState('');
+  // Specchia sempre l'ultimo valore di query: serve a loadMoreOnline (innescata manualmente, non
+  // da un effect) per accorgersi se l'utente ha digitato una ricerca diversa mentre la richiesta
+  // di pagina successiva era ancora in corso, ed evitare di mescolare risultati non pertinenti.
+  const queryRef = useRef('');
+  useEffect(() => { queryRef.current = query; }, [query]);
   const [selected, setSelected] = useState(null);
   const [grams, setGrams] = useState('');
   const [unitQty, setUnitQty] = useState('1');
@@ -1363,6 +1368,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
       const nextPage = offlinePage + 1;
       const res = await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=${OFF_PAGE_SIZE}&page=${nextPage}&lc=it&fields=${OFF_FIELDS}`);
       const data = await res.json();
+      if (queryRef.current !== q) return; // l'utente ha digitato una ricerca diversa nel frattempo
       const newProducts = (data.products || []).map(mapOFFProduct).filter(Boolean);
       setOnlineResults(prev => {
         const seen = new Set(prev.map(f => f.n.toLowerCase() + '|' + (f.brand || '')));

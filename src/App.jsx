@@ -359,6 +359,12 @@ export default function App() {
   const coachId = session?.user?.id;
   const [data, setData] = useState(null);
   const [clientsReady, setClientsReady] = useState(false);
+  // Specchia sempre gli id dei clienti di questo coach: usato per scartare, lato client, gli
+  // eventi realtime di messaggi/check-in che riguardano atleti di altri coach (le tabelle non
+  // hanno una colonna coach_id su cui filtrare la subscription lato server), evitando un reload
+  // completo della tabella ogni volta che un atleta di un altro coach scrive/fa un check-in.
+  const clientIdsRef = useRef(new Set());
+  useEffect(() => { clientIdsRef.current = new Set((data?.clients || []).map(c => c.id)); }, [data?.clients]);
   const [view, setView] = useState({ name: 'home' });
   const [search, setSearch] = useState('');
   const [templates, setTemplates] = useState([]);
@@ -474,7 +480,11 @@ useEffect(() => {
 
     const channel = supabase
       .channel('realtime-messages')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, loadMessages)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, (payload) => {
+        const athleteId = payload.new?.athlete_id ?? payload.old?.athlete_id;
+        if (athleteId && !clientIdsRef.current.has(athleteId)) return;
+        loadMessages();
+      })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
   }, []);
@@ -495,7 +505,11 @@ useEffect(() => {
 
     const channel = supabase
       .channel('realtime-checkins')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'check_ins' }, loadCheckIns)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'check_ins' }, (payload) => {
+        const athleteId = payload.new?.athlete_id ?? payload.old?.athlete_id;
+        if (athleteId && !clientIdsRef.current.has(athleteId)) return;
+        loadCheckIns();
+      })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
   }, []);
@@ -729,6 +743,7 @@ const addMeasurement = async (clientId, m) => {
       description: w.description || null,
       exercises: w.exercises || [],
       validity_days: w.validityDays || 30,
+      frequency: w.frequency || 3,
     };
     const { error } = await supabase.from('workout_templates').insert(payload);
     if (error) { console.error('Errore salvataggio modello:', error); alert('Errore nel salvataggio modello'); return; }
@@ -744,6 +759,7 @@ const addMeasurement = async (clientId, m) => {
         description: t.description || null,
         exercises: t.exercises || [],
         validity_days: t.validity_days || 30,
+        frequency: t.frequency || 3,
       };
       const { error } = await supabase.from('workout_templates').insert(payload);
       if (error) throw error;
@@ -1192,7 +1208,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
           <TemplateLibrary
             templates={templates}
             clients={data.clients}
-            onUse={(t) => setView({ name: 'editWorkout', clientId: currentClient.id, fromTemplate: { name: t.name, description: t.description || '', validityDays: t.validity_days || 45, exercises: t.exercises || [] } })}
+            onUse={(t) => setView({ name: 'editWorkout', clientId: currentClient.id, fromTemplate: { name: t.name, description: t.description || '', validityDays: t.validity_days || 45, exercises: t.exercises || [], frequency: t.frequency || 3 } })}
             onBack={() => setView({ name: 'editWorkout', clientId: currentClient.id })}
             onDelete={deleteTemplate}
             onDuplicate={duplicateTemplate}
@@ -1986,8 +2002,15 @@ function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
   const plateauAlert = (() => {
     if (!fase || fase === 'mantenimento' || measurements.length < 2) return null;
     const sorted = [...measurements].sort((a, b) => new Date(a.date || a.created_at) - new Date(b.date || b.created_at));
-    const primo = parseFloat(sorted[0].body?.weight);
-    const ultimo = parseFloat(sorted[sorted.length - 1].body?.weight);
+    const ultimoRow = sorted[sorted.length - 1];
+    const ultimo = parseFloat(ultimoRow.body?.weight);
+    // Confronta solo con le misurazioni recenti (ultime 6 settimane), non con la primissima mai
+    // registrata: senza questa finestra, un cambio di fase recente resta giudicato sul peso di
+    // mesi/anni fa (es. un cut appena iniziato segnalato come "in salita" per via del bulk precedente).
+    const windowStart = new Date(ultimoRow.date || ultimoRow.created_at).getTime() - 42 * 86400000;
+    const recenti = sorted.filter(m => new Date(m.date || m.created_at).getTime() >= windowStart);
+    if (recenti.length < 2) return null;
+    const primo = parseFloat(recenti[0].body?.weight);
     if (!primo || !ultimo) return null;
     const diff = ultimo - primo;
     let problema = null;
@@ -3263,8 +3286,8 @@ function buildPhaseSequence(block) {
   };
 
   if (block?.mode === 'tempo') {
-    const workSec = parseInt(c.workSec) || 40;
-    const restSec = parseInt(c.restSec) || 20;
+    const workSec = Math.max(1, parseInt(c.workSec) || 40);
+    const restSec = Math.max(1, parseInt(c.restSec) || 20);
     // Limite di sicurezza: un valore anomalo (es. uno zero di troppo) non deve generare
     // migliaia di fasi e bloccare il timer live.
     const rounds = Math.min(100, parseInt(c.rounds) || 0);
@@ -3281,8 +3304,8 @@ function buildPhaseSequence(block) {
   }
 
   if (block?.mode === 'tabata') {
-    const workSec = parseInt(c.workSec) || 20;
-    const restSec = parseInt(c.restSec) || 10;
+    const workSec = Math.max(1, parseInt(c.workSec) || 20);
+    const restSec = Math.max(1, parseInt(c.restSec) || 10);
     const rounds = Math.min(50, Math.max(1, parseInt(c.rounds) || 8));
     const series = Math.min(20, Math.max(1, parseInt(c.series) || 1));
     for (let s = 1; s <= series; s++) {
@@ -3304,7 +3327,7 @@ function buildPhaseSequence(block) {
   }
 
   if (block?.mode === 'amrap') {
-    phases.push({ type: 'countdown', seconds: parseInt(c.durationSec) || 600, label: 'AMRAP · giri illimitati', kind: 'work' });
+    phases.push({ type: 'countdown', seconds: Math.max(1, parseInt(c.durationSec) || 600), label: 'AMRAP · giri illimitati', kind: 'work' });
     return phases;
   }
 
@@ -3352,6 +3375,10 @@ function BlockTimer({ block }) {
       osc.connect(gain); gain.connect(ctx.destination);
       osc.frequency.value = freq; gain.gain.value = 0.3;
       osc.start(); osc.stop(ctx.currentTime + dur);
+      // Senza chiudere il contesto, ogni transizione di fase (Tabata/EMOM possono averne decine)
+      // ne accumula uno nuovo mai rilasciato: su sessioni lunghe i suoni possono smettere di
+      // funzionare a metà anteprima (stesso fix già applicato in AthleteView.jsx).
+      setTimeout(() => ctx.close().catch(() => {}), (dur + 0.1) * 1000);
     } catch (e) {}
   };
   const cueEnter = (p) => {
@@ -3552,6 +3579,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
             osc.connect(gain); gain.connect(ctx.destination);
             osc.frequency.value = 880; gain.gain.value = 0.3;
             osc.start(); osc.stop(ctx.currentTime + 0.25);
+            setTimeout(() => ctx.close().catch(() => {}), 350);
           }
         } catch (e) {}
         setRestTimer(null);
