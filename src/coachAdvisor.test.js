@@ -1,0 +1,578 @@
+// Batteria di regressione per il motore coachAdvisor.js, nata dall'audit di precisione/
+// affidabilità del Coach AI: copre i valori di riferimento delle formule, i casi limite/dati
+// corrotti che il motore deve rifiutare esplicitamente (mai un numero "plausibile" fabbricato
+// da un input impossibile), e i confini esatti di ogni soglia soglia-per-soglia. Qualunque
+// futura modifica a coachAdvisor.js va rieseguita contro questa batteria prima di essere unita.
+import { describe, it, expect } from 'vitest';
+import {
+  estimateBMR, estimateTDEE, estimateCalorieTarget, computeWeightTrend,
+  computeLoggedIntakeAverages, assessWeeklyDietReport, estimateImpliedBalance,
+  assessLoggingReliability, computeAdherenceScore, computeRecoveryScore,
+  computeTrainingLoad, generateRecommendations, computeMissingRequiredFields,
+  runCoachAdvisor, ACTIVITY_MULTIPLIERS,
+} from './coachAdvisor.js';
+
+const dstr = (daysAgo, from = Date.now()) => new Date(from - daysAgo * 86400000).toISOString().slice(0, 10);
+
+describe('estimateBMR', () => {
+  it('uomo 80kg/180cm/30anni -> Mifflin-St Jeor di riferimento (1780)', () => {
+    const r = estimateBMR({ weightKg: 80, heightCm: 180, age: 30, gender: 'M' });
+    expect(r.bmr).toBeCloseTo(1780, 0);
+    expect(r.formula).toBe('mifflin-st-jeor');
+  });
+
+  it('donna 60kg/165cm/25anni -> Mifflin-St Jeor di riferimento (1345)', () => {
+    const r = estimateBMR({ weightKg: 60, heightCm: 165, age: 25, gender: 'F' });
+    expect(r.bmr).toBeCloseTo(1345, 0);
+  });
+
+  it('massa magra 65kg -> Katch-McArdle di riferimento (1774)', () => {
+    const r = estimateBMR({ leanMassKg: 65 });
+    expect(r.bmr).toBeCloseTo(1774, 0);
+    expect(r.formula).toBe('katch-mcardle');
+  });
+
+  it('Katch-McArdle ha priorità anche se peso/altezza/età/sesso mancano', () => {
+    const r = estimateBMR({ leanMassKg: 50, weightKg: null, heightCm: null, age: null, gender: null });
+    expect(r).not.toBeNull();
+    expect(r.formula).toBe('katch-mcardle');
+  });
+
+  it.each([
+    ['età', { weightKg: 80, heightCm: 180, age: null, gender: 'M' }],
+    ['peso', { weightKg: null, heightCm: 180, age: 30, gender: 'M' }],
+    ['altezza', { weightKg: 80, heightCm: null, age: 30, gender: 'M' }],
+    ['sesso', { weightKg: 80, heightCm: 180, age: 30, gender: null }],
+    ['sesso (stringa vuota)', { weightKg: 80, heightCm: 180, age: 30, gender: '' }],
+  ])('null se manca %s: mai un default fabbricato', (_label, input) => {
+    expect(estimateBMR(input)).toBeNull();
+  });
+
+  it('sesso "Altro" non fabbrica un default maschile silenzioso (potenziale allucinazione)', () => {
+    expect(estimateBMR({ weightKg: 80, heightCm: 180, age: 30, gender: 'Altro' })).toBeNull();
+  });
+
+  it.each([
+    ['peso zero', { weightKg: 0, heightCm: 180, age: 30, gender: 'M' }],
+    ['peso negativo', { weightKg: -80, heightCm: 180, age: 30, gender: 'M' }],
+    ['altezza assurda (600cm, refuso)', { weightKg: 80, heightCm: 600, age: 30, gender: 'M' }],
+    ['età assurda (300 anni, refuso)', { weightKg: 80, heightCm: 180, age: 300, gender: 'M' }],
+    ['età negativa (data di nascita nel futuro)', { weightKg: 80, heightCm: 180, age: -5, gender: 'M' }],
+  ])('%s -> null, mai un numero "plausibile" fabbricato da un input impossibile', (_label, input) => {
+    expect(estimateBMR(input)).toBeNull();
+  });
+
+  it('età come stringa numerica "30" calcola comunque (coercion JS)', () => {
+    const r = estimateBMR({ weightKg: 80, heightCm: 180, age: '30', gender: 'M' });
+    expect(r).not.toBeNull();
+    expect(r.bmr).toBeCloseTo(1780, 0);
+  });
+});
+
+describe('estimateTDEE', () => {
+  it('applica il moltiplicatore corretto per ogni livello di attività', () => {
+    expect(estimateTDEE(1800, 'sedentario')).toBe(Math.round(1800 * 1.2));
+    expect(estimateTDEE(1800, 'molto_attivo')).toBe(Math.round(1800 * 1.9));
+  });
+
+  it.each([
+    ['bmr null', null, 'sedentario'],
+    ['livello sconosciuto', 1800, 'super_attivo_inventato'],
+    ['livello mancante', 1800, null],
+    ['livello stringa vuota', 1800, ''],
+  ])('null se %s', (_label, bmr, level) => {
+    expect(estimateTDEE(bmr, level)).toBeNull();
+  });
+
+  it('i moltiplicatori di attività sono in ordine crescente coerente (nessuna inversione)', () => {
+    const mults = Object.values(ACTIVITY_MULTIPLIERS);
+    expect(mults).toEqual([...mults].sort((a, b) => a - b));
+  });
+});
+
+describe('estimateCalorieTarget', () => {
+  it('applica l\'offset corretto per fase', () => {
+    expect(estimateCalorieTarget(2500, 'bulk')).toBe(2750);
+    expect(estimateCalorieTarget(2500, 'cut')).toBe(2300);
+    expect(estimateCalorieTarget(2500, 'mantenimento')).toBe(2500);
+  });
+
+  it('null se tdee null', () => {
+    expect(estimateCalorieTarget(null, 'bulk')).toBeNull();
+  });
+
+  it('fase sconosciuta o null -> tdee senza offset fabbricato', () => {
+    expect(estimateCalorieTarget(2500, 'fase_inventata')).toBe(2500);
+    expect(estimateCalorieTarget(2500, null)).toBe(2500);
+  });
+});
+
+describe('computeWeightTrend', () => {
+  it('null con 0 o 1 punto', () => {
+    expect(computeWeightTrend([])).toBeNull();
+    expect(computeWeightTrend([{ date: dstr(0), weight: 80 }])).toBeNull();
+  });
+
+  it('null con 2 punti anche se distanti (serve un minimo di 3)', () => {
+    expect(computeWeightTrend([{ date: dstr(30), weight: 80 }, { date: dstr(0), weight: 78 }])).toBeNull();
+  });
+
+  it('null con 3 punti ma span < 21 giorni', () => {
+    expect(computeWeightTrend([0, 5, 10].map(d => ({ date: dstr(d), weight: 80 - d * 0.1 })))).toBeNull();
+  });
+
+  it('trend valido con esattamente 3 punti e span di 21 giorni', () => {
+    expect(computeWeightTrend([0, 10, 21].map(d => ({ date: dstr(d), weight: 80 + d * 0.05 })))).not.toBeNull();
+  });
+
+  it('peso praticamente stabile -> direction stabile (nessun falso positivo per rumore minimo)', () => {
+    const stable = computeWeightTrend([0, 7, 14, 21].map(d => ({ date: dstr(d), weight: 80 + (d % 2 === 0 ? 1 : -1) * 0.005 })));
+    expect(stable.direction).toBe('stabile');
+  });
+
+  it('discesa netta -> direction discesa e kgPerWeek negativo', () => {
+    const down = computeWeightTrend([0, 7, 14, 21, 28].map(d => ({ date: dstr(28 - d), weight: 80 - d * 0.1 })));
+    expect(down.direction).toBe('discesa');
+    expect(down.kgPerWeek).toBeLessThan(0);
+  });
+
+  it('salita netta -> direction salita e kgPerWeek positivo', () => {
+    const up = computeWeightTrend([0, 7, 14, 21, 28].map(d => ({ date: dstr(28 - d), weight: 80 + d * 0.1 })));
+    expect(up.direction).toBe('salita');
+    expect(up.kgPerWeek).toBeGreaterThan(0);
+  });
+
+  it('funziona anche con misurazioni non ordinate cronologicamente in input', () => {
+    const shuffled = [{ date: dstr(0), weight: 78 }, { date: dstr(28), weight: 80 }, { date: dstr(14), weight: 79 }];
+    expect(computeWeightTrend(shuffled).direction).toBe('discesa');
+  });
+
+  it('righe con peso null/undefined mischiate a righe valide vengono ignorate senza crash', () => {
+    const withNulls = [
+      { date: dstr(28), weight: 80 }, { date: dstr(21), weight: null }, { date: dstr(14), weight: 79 },
+      { date: dstr(7), weight: undefined }, { date: dstr(0), weight: 78 },
+    ];
+    expect(computeWeightTrend(withNulls)).not.toBeNull();
+  });
+
+  it('due misurazioni nello stesso giorno non producono NaN/Infinity', () => {
+    const sameDay = [{ date: dstr(21), weight: 80 }, { date: dstr(21), weight: 79 }, { date: dstr(0), weight: 78 }];
+    const t = computeWeightTrend(sameDay);
+    if (t !== null) {
+      expect(Number.isFinite(t.kgPerWeek)).toBe(true);
+      expect(Number.isFinite(t.pctPerWeek)).toBe(true);
+    }
+  });
+
+  it('peso a 0 (dato corrotto) non produce Infinity/NaN silenzioso in pctPerWeek', () => {
+    const zeroWeight = [{ date: dstr(28), weight: 0 }, { date: dstr(14), weight: 0 }, { date: dstr(0), weight: 0 }];
+    const t = computeWeightTrend(zeroWeight);
+    if (t !== null) expect(Number.isFinite(t.pctPerWeek)).toBe(true);
+  });
+
+  it('un valore molto vecchio fuori dalla finestra non deve dominare il trend', () => {
+    const outOfWindow = [
+      { date: dstr(200), weight: 100 },
+      { date: dstr(25), weight: 80 }, { date: dstr(12), weight: 79.5 }, { date: dstr(0), weight: 79 },
+    ];
+    const t = computeWeightTrend(outOfWindow, 28);
+    expect(t.kgPerWeek).toBeGreaterThan(-5);
+  });
+});
+
+describe('computeLoggedIntakeAverages', () => {
+  it('0 righe o null -> daysLogged 0, medie null, nessun crash', () => {
+    expect(computeLoggedIntakeAverages([], 7)).toMatchObject({ daysLogged: 0, avgKcal: null });
+    expect(computeLoggedIntakeAverages(null, 7).daysLogged).toBe(0);
+  });
+
+  it('più pasti nello stesso giorno si sommano correttamente', () => {
+    const sameDayRows = [
+      { log_date: dstr(0), kcal: 500, protein: 30, carbs: 50, fat: 15 },
+      { log_date: dstr(0), kcal: 700, protein: 40, carbs: 70, fat: 20 },
+    ];
+    const r = computeLoggedIntakeAverages(sameDayRows, 7);
+    expect(r.avgKcal).toBe(1200);
+    expect(r.daysLogged).toBe(1);
+  });
+
+  it('righe fuori dalla finestra temporale vengono escluse dalla media', () => {
+    const mixedWindow = [
+      { log_date: dstr(0), kcal: 2000, protein: 100, carbs: 200, fat: 60 },
+      { log_date: dstr(60), kcal: 5000, protein: 300, carbs: 500, fat: 200 },
+    ];
+    const r = computeLoggedIntakeAverages(mixedWindow, 7);
+    expect(r.avgKcal).toBe(2000);
+    expect(r.daysLogged).toBe(1);
+  });
+
+  it('valori kcal/macro mancanti o non numerici trattati come 0, mai NaN', () => {
+    const badRows = [{ log_date: dstr(0), kcal: 'abc', protein: null, carbs: undefined, fat: 100 }];
+    const r = computeLoggedIntakeAverages(badRows, 7);
+    expect(Number.isFinite(r.avgKcal)).toBe(true);
+    expect(Number.isFinite(r.avgProtein)).toBe(true);
+  });
+
+  it('kcal negative (dato corrotto) non causano crash', () => {
+    const negRows = [{ log_date: dstr(0), kcal: -500, protein: 10, carbs: 10, fat: 10 }];
+    expect(Number.isFinite(computeLoggedIntakeAverages(negRows, 7).avgKcal)).toBe(true);
+  });
+});
+
+describe('assessWeeklyDietReport', () => {
+  it('nessun dato -> un solo messaggio informativo, nessun consiglio numerico fabbricato', () => {
+    const r = assessWeeklyDietReport({ daysLogged: 0, avgKcal: null, avgProtein: null, targetKcal: 2000, targetProtein: 140 });
+    expect(r).toHaveLength(1);
+    expect(r[0].severity).toBe('info');
+  });
+
+  it('senza target impostato, nessun consiglio su kcal/proteine fabbricato dal nulla', () => {
+    const r = assessWeeklyDietReport({ daysLogged: 6, avgKcal: 2200, avgProtein: 150, targetKcal: null, targetProtein: null });
+    expect(r.some(m => m.id.includes('kcal') || m.id === 'proteine-basse')).toBe(false);
+  });
+
+  it('margine kcal: esattamente 150kcal non scatta, 151kcal sì (soglia ">", non ">=")', () => {
+    const atMargin = assessWeeklyDietReport({ daysLogged: 6, avgKcal: 2150, avgProtein: 140, targetKcal: 2000, targetProtein: 140 });
+    expect(atMargin.some(m => m.id.includes('kcal-'))).toBe(false);
+    const overMargin = assessWeeklyDietReport({ daysLogged: 6, avgKcal: 2151, avgProtein: 140, targetKcal: 2000, targetProtein: 140 });
+    expect(overMargin.some(m => m.id === 'kcal-sopra-target')).toBe(true);
+  });
+
+  it('proteine esattamente all\'85% del target non fanno scattare il consiglio (soglia "<", non "<=")', () => {
+    const r = assessWeeklyDietReport({ daysLogged: 6, avgKcal: 2000, avgProtein: 119, targetKcal: 2000, targetProtein: 140 });
+    expect(r.some(m => m.id === 'proteine-basse')).toBe(false);
+  });
+});
+
+describe('estimateImpliedBalance + assessLoggingReliability', () => {
+  it('bilancio implicito: null se trend null, segno coerente con direzione del peso', () => {
+    expect(estimateImpliedBalance(null)).toBeNull();
+    expect(estimateImpliedBalance(0.5)).toBeGreaterThan(0);
+    expect(estimateImpliedBalance(-0.5)).toBeLessThan(0);
+  });
+
+  it('dati insufficienti se pochi giorni loggati o manca un valore', () => {
+    expect(assessLoggingReliability({ impliedBalance: 500, avgLoggedKcal: 2000, tdee: 2200, daysLogged: 5, totalWindowDays: 28 })).toBe('dati_insufficienti');
+    expect(assessLoggingReliability({ impliedBalance: null, avgLoggedKcal: 2000, tdee: 2200, daysLogged: 20, totalWindowDays: 28 })).toBe('dati_insufficienti');
+  });
+
+  it('sottostima rilevata quando il peso reale implica più kcal del diario (gap ampio)', () => {
+    const r = assessLoggingReliability({ impliedBalance: 500, avgLoggedKcal: 1800, tdee: 2200, daysLogged: 20, totalWindowDays: 28 });
+    expect(r).toBe('probabile_sottostima');
+  });
+
+  it('NON segnala sottostima quando il diario logga più di quanto il peso reale implichi (direzione opposta)', () => {
+    const r = assessLoggingReliability({ impliedBalance: -770, avgLoggedKcal: 2200, tdee: 2200, daysLogged: 20, totalWindowDays: 28 });
+    expect(r).toBe('coerente');
+  });
+
+  it('fascia intermedia (gap 200-400kcal) -> possibile_lieve_sottostima, non l\'allarme pieno', () => {
+    const r = assessLoggingReliability({ impliedBalance: 300, avgLoggedKcal: 2200, tdee: 2200, daysLogged: 20, totalWindowDays: 28 });
+    expect(r).toBe('possibile_lieve_sottostima');
+  });
+
+  it('confine esatto 200kcal -> coerente (soglia ">200", non ">=")', () => {
+    const r = assessLoggingReliability({ impliedBalance: 200, avgLoggedKcal: 2200, tdee: 2200, daysLogged: 20, totalWindowDays: 28 });
+    expect(r).toBe('coerente');
+  });
+
+  it('confine esatto 400kcal -> ancora possibile_lieve_sottostima (soglia ">400", non ">=")', () => {
+    const r = assessLoggingReliability({ impliedBalance: 400, avgLoggedKcal: 2200, tdee: 2200, daysLogged: 20, totalWindowDays: 28 });
+    expect(r).toBe('possibile_lieve_sottostima');
+  });
+
+  it('appena sopra 400kcal (401) -> allarme pieno probabile_sottostima', () => {
+    const r = assessLoggingReliability({ impliedBalance: 401, avgLoggedKcal: 2200, tdee: 2200, daysLogged: 20, totalWindowDays: 28 });
+    expect(r).toBe('probabile_sottostima');
+  });
+});
+
+describe('computeAdherenceScore', () => {
+  it('null se nessun dato disponibile', () => {
+    expect(computeAdherenceScore({ foodDaysLogged: 0, totalDays: 0, sessionsCompleted: 0, sessionsPlanned: 0 })).toBeNull();
+  });
+
+  it('solo dieta o solo training disponibile -> 100% se tutto rispettato', () => {
+    expect(computeAdherenceScore({ foodDaysLogged: 28, totalDays: 28, sessionsCompleted: 0, sessionsPlanned: 0 })).toBe(100);
+    expect(computeAdherenceScore({ foodDaysLogged: 0, totalDays: 0, sessionsCompleted: 12, sessionsPlanned: 12 })).toBe(100);
+  });
+
+  it('sessioni fatte oltre le pianificate non superano il 100%', () => {
+    expect(computeAdherenceScore({ foodDaysLogged: 28, totalDays: 28, sessionsCompleted: 20, sessionsPlanned: 12 })).toBe(100);
+  });
+
+  it('media pesata corretta: 50% dieta + 100% training = 75%', () => {
+    expect(computeAdherenceScore({ foodDaysLogged: 14, totalDays: 28, sessionsCompleted: 12, sessionsPlanned: 12 })).toBe(75);
+  });
+});
+
+describe('computeRecoveryScore', () => {
+  it('null con meno di 3 check-in nella finestra', () => {
+    const r = computeRecoveryScore([{ date: dstr(0), energy: 8, sleep: 8, soreness: 2 }, { date: dstr(1), energy: 8, sleep: 8, soreness: 2 }]);
+    expect(r).toBeNull();
+  });
+
+  it('caso migliore possibile -> 100, caso peggiore -> 0', () => {
+    const best = computeRecoveryScore([0, 1, 2].map(d => ({ date: dstr(d), energy: 10, sleep: 10, soreness: 0 })));
+    expect(best).toBe(100);
+    const worst = computeRecoveryScore([0, 1, 2].map(d => ({ date: dstr(d), energy: 0, sleep: 0, soreness: 10 })));
+    expect(worst).toBe(0);
+  });
+
+  it('valori fuori range 0-10 (dato malformato) restano comunque clampati in 0-100', () => {
+    const r = computeRecoveryScore([0, 1, 2].map(d => ({ date: dstr(d), energy: 999, sleep: 999, soreness: -999 })));
+    expect(r).toBeGreaterThanOrEqual(0);
+    expect(r).toBeLessThanOrEqual(100);
+  });
+
+  it('check-in fuori dalla finestra vengono esclusi -> dati insufficienti', () => {
+    const r = computeRecoveryScore([30, 31, 32].map(d => ({ date: dstr(d), energy: 10, sleep: 10, soreness: 0 })), 14);
+    expect(r).toBeNull();
+  });
+});
+
+describe('computeTrainingLoad', () => {
+  it('nessuna sessione -> tutto a zero/null, non fabbricato', () => {
+    const r = computeTrainingLoad([]);
+    expect(r).toEqual({ sessionsInWindow: 0, weeklyTonnage: 0, avgEstimated1RM: null });
+  });
+
+  it('serie non "done" escluse dal tonnellaggio', () => {
+    const sessions = [0, 7, 14].map(d => ({
+      date: dstr(d),
+      exercises_data: [{ name: 'Panca', sets: [{ weight: 100, reps: 5, done: true }, { weight: 100, reps: 5, done: false }] }],
+    }));
+    const load = computeTrainingLoad(sessions, 28);
+    expect(load.sessionsInWindow).toBe(3);
+    // 1 serie done per sessione da 500kg (100x5), su 3 sessioni in 28gg = 4 settimane -> 1500/4=375/settimana
+    expect(load.weeklyTonnage).toBe(375);
+  });
+
+  it('sessioni fuori dalla finestra temporale escluse (anche con valori assurdi)', () => {
+    const withOldSession = [
+      { date: dstr(0), exercises_data: [{ name: 'Panca', sets: [{ weight: 100, reps: 5, done: true }] }] },
+      { date: dstr(100), exercises_data: [{ name: 'Panca', sets: [{ weight: 9999, reps: 50, done: true }] }] },
+    ];
+    expect(computeTrainingLoad(withOldSession, 28).sessionsInWindow).toBe(1);
+  });
+
+  it('set con peso o reps a 0 non generano un 1RM fabbricato', () => {
+    const zeroSets = [{ date: dstr(0), exercises_data: [{ name: 'X', sets: [{ weight: 0, reps: 10, done: true }, { weight: 100, reps: 0, done: true }] }] }];
+    expect(computeTrainingLoad(zeroSets, 28).avgEstimated1RM).toBeNull();
+  });
+
+  it('exercises_data mancante/null non crasha', () => {
+    const malformed = [{ date: dstr(0) }, { date: dstr(1), exercises_data: null }];
+    expect(() => computeTrainingLoad(malformed, 28)).not.toThrow();
+  });
+});
+
+describe('generateRecommendations: soglie cut/bulk', () => {
+  it.each([-0.6, -0.7, -0.8, -0.85, -0.9, -0.95, -1.0])(
+    'cut a %s%%/sett (dentro il range consigliato 0.5-1%%) NON deve dare falso allarme "troppo veloce"',
+    (pct) => {
+      const recs = generateRecommendations({
+        fase: 'cut', weightTrend: { direction: 'discesa', pctPerWeek: pct, kgPerWeek: pct * 0.01 * 80, weeksOfData: 4 },
+        tdee: 2200, avgLoggedKcal: 2000, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+      });
+      expect(recs.some(r => r.id === 'cut-troppo-veloce')).toBe(false);
+    }
+  );
+
+  it('cut genuinamente troppo veloce (-1.8%/sett) DEVE essere segnalato', () => {
+    const recs = generateRecommendations({
+      fase: 'cut', weightTrend: { direction: 'discesa', pctPerWeek: -1.8, kgPerWeek: -1.44, weeksOfData: 4 },
+      tdee: 2200, avgLoggedKcal: 2000, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(recs.some(r => r.id === 'cut-troppo-veloce')).toBe(true);
+  });
+
+  it.each([-1.1, -1.3, -1.5])(
+    'cut a %s%%/sett (zona grigia -1%% a -1.6%%) -> avviso informativo, NON warning pieno',
+    (pct) => {
+      const recs = generateRecommendations({
+        fase: 'cut', weightTrend: { direction: 'discesa', pctPerWeek: pct, kgPerWeek: pct * 0.01 * 80, weeksOfData: 4 },
+        tdee: 2200, avgLoggedKcal: 2000, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+      });
+      expect(recs.some(r => r.id === 'cut-leggermente-veloce' && r.severity === 'info')).toBe(true);
+      expect(recs.some(r => r.id === 'cut-troppo-veloce')).toBe(false);
+    }
+  );
+
+  it('cut esattamente a -1.0%/sett (limite del range ottimale) -> NESSUN avviso', () => {
+    const recs = generateRecommendations({
+      fase: 'cut', weightTrend: { direction: 'discesa', pctPerWeek: -1.0, kgPerWeek: -0.8, weeksOfData: 4 },
+      tdee: 2200, avgLoggedKcal: 2000, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(recs.some(r => r.id === 'cut-leggermente-veloce' || r.id === 'cut-troppo-veloce')).toBe(false);
+  });
+
+  it('cut esattamente a -1.6%/sett ricade ancora nella zona grigia (soglia allarme è "<", non "<=")', () => {
+    const recs = generateRecommendations({
+      fase: 'cut', weightTrend: { direction: 'discesa', pctPerWeek: -1.6, kgPerWeek: -1.28, weeksOfData: 4 },
+      tdee: 2200, avgLoggedKcal: 2000, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(recs.some(r => r.id === 'cut-leggermente-veloce')).toBe(true);
+  });
+
+  it.each([0.3, 0.4, 0.5])('bulk a %s%%/sett (range ottimale) -> NESSUN avviso', (pct) => {
+    const recs = generateRecommendations({
+      fase: 'bulk', weightTrend: { direction: 'salita', pctPerWeek: pct, kgPerWeek: pct * 0.01 * 80, weeksOfData: 4 },
+      tdee: 2500, avgLoggedKcal: 2700, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(recs.some(r => r.id === 'bulk-leggermente-sopra' || r.id === 'bulk-troppo-veloce')).toBe(false);
+  });
+
+  it.each([0.6, 0.7])('bulk a %s%%/sett (zona grigia 0.5%% a 0.8%%) -> avviso informativo, NON warning pieno', (pct) => {
+    const recs = generateRecommendations({
+      fase: 'bulk', weightTrend: { direction: 'salita', pctPerWeek: pct, kgPerWeek: pct * 0.01 * 80, weeksOfData: 4 },
+      tdee: 2500, avgLoggedKcal: 2700, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(recs.some(r => r.id === 'bulk-leggermente-sopra' && r.severity === 'info')).toBe(true);
+    expect(recs.some(r => r.id === 'bulk-troppo-veloce')).toBe(false);
+  });
+
+  it('bulk genuinamente troppo veloce (1.2%/sett) DEVE essere segnalato con l\'allarme pieno', () => {
+    const recs = generateRecommendations({
+      fase: 'bulk', weightTrend: { direction: 'salita', pctPerWeek: 1.2, kgPerWeek: 0.96, weeksOfData: 4 },
+      tdee: 2500, avgLoggedKcal: 3200, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(recs.some(r => r.id === 'bulk-troppo-veloce')).toBe(true);
+  });
+});
+
+describe('generateRecommendations: plateau, proteine, mantenimento', () => {
+  it('bulk stabile da 3+ settimane -> consiglio plateau; da meno di 3 -> niente', () => {
+    const plateau = generateRecommendations({
+      fase: 'bulk', weightTrend: { direction: 'stabile', pctPerWeek: 0, kgPerWeek: 0, weeksOfData: 3 },
+      tdee: 2500, avgLoggedKcal: 2500, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(plateau.some(r => r.id === 'bulk-plateau')).toBe(true);
+
+    const tooEarly = generateRecommendations({
+      fase: 'bulk', weightTrend: { direction: 'stabile', pctPerWeek: 0, kgPerWeek: 0, weeksOfData: 2 },
+      tdee: 2500, avgLoggedKcal: 2500, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(tooEarly.some(r => r.id === 'bulk-plateau')).toBe(false);
+  });
+
+  it('proteine sotto il range (1.25g/kg) segnalate, dentro il range (2g/kg) no', () => {
+    const low = generateRecommendations({
+      fase: 'mantenimento', weightTrend: null, tdee: 2500, avgLoggedKcal: 2500, weightKg: 80, avgLoggedProtein: 100, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(low.some(r => r.id === 'proteine-basse')).toBe(true);
+
+    const ok = generateRecommendations({
+      fase: 'mantenimento', weightTrend: null, tdee: 2500, avgLoggedKcal: 2500, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(ok.some(r => r.id === 'proteine-basse')).toBe(false);
+  });
+
+  it('mantenimento con scarto >300kcal dal tdee -> segnalato', () => {
+    const offMaint = generateRecommendations({
+      fase: 'mantenimento', weightTrend: null, tdee: 2500, avgLoggedKcal: 2900, weightKg: 80, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(offMaint.some(r => r.id === 'fuori-mantenimento')).toBe(true);
+  });
+
+  it('con tutti i dati assenti, ZERO raccomandazioni fabbricate', () => {
+    const nothing = generateRecommendations({ fase: null, weightTrend: null, tdee: null, avgLoggedKcal: null, weightKg: null, avgLoggedProtein: null, trainingLoad: {}, loggingReliability: 'dati_insufficienti' });
+    expect(nothing).toHaveLength(0);
+  });
+
+  it('peso a 0 non genera un consiglio proteine (divisione per zero evitata)', () => {
+    const r = generateRecommendations({
+      fase: 'mantenimento', weightTrend: null, tdee: 2500, avgLoggedKcal: 2500, weightKg: 0, avgLoggedProtein: 160, trainingLoad: {}, loggingReliability: 'coerente',
+    });
+    expect(r.some(rec => rec.id === 'proteine-basse')).toBe(false);
+  });
+});
+
+describe('computeMissingRequiredFields', () => {
+  it('tutti presenti -> nessun campo mancante', () => {
+    expect(computeMissingRequiredFields({ weightKg: 80, heightCm: 180, age: 30, gender: 'M', activityLevel: 'moderato' })).toHaveLength(0);
+  });
+
+  it('massa magra presente -> peso/altezza/età/sesso non richiesti', () => {
+    expect(computeMissingRequiredFields({ leanMassKg: 60, activityLevel: 'moderato' })).toHaveLength(0);
+  });
+
+  it('tutto mancante -> 5 campi elencati', () => {
+    expect(computeMissingRequiredFields({})).toHaveLength(5);
+  });
+
+  it('coerenza con estimateBMR: sesso "Altro" elencato come campo da correggere', () => {
+    const r = computeMissingRequiredFields({ weightKg: 80, heightCm: 180, age: 30, gender: 'Altro', activityLevel: 'moderato' });
+    expect(r).toContain('sesso');
+  });
+
+  it('coerenza con estimateBMR: peso fuori range plausibile elencato come mancante', () => {
+    const r = computeMissingRequiredFields({ weightKg: -80, heightCm: 180, age: 30, gender: 'M', activityLevel: 'moderato' });
+    expect(r).toContain('peso');
+  });
+});
+
+describe('runCoachAdvisor: integrazione completa', () => {
+  it('profilo completamente assente -> needsGoalConfirmation, zero raccomandazioni, tdee null', () => {
+    const empty = runCoachAdvisor({ profile: null, measurements: [], foodLogRows: [], workoutSessions: [], checkIns: [], activeWorkout: null });
+    expect(empty.needsGoalConfirmation).toBe(true);
+    expect(empty.recommendations).toHaveLength(0);
+    expect(empty.tdee).toBeNull();
+  });
+
+  it('obiettivo mai confermato -> blocca anche con dati completi', () => {
+    const noConfirm = runCoachAdvisor({
+      profile: { birth_date: '1994-01-01', gender: 'M', fase: 'cut', activity_level: 'moderato', ai_goal_confirmed_at: null },
+      measurements: [0, 7, 14, 21].map(d => ({ date: dstr(d), weight: 80 - d * 0.05, height: 180 })),
+      foodLogRows: [0, 1, 2, 3, 4].map(d => ({ log_date: dstr(d), kcal: 2000, protein: 150, carbs: 200, fat: 60 })),
+      workoutSessions: [], checkIns: [], activeWorkout: null,
+    });
+    expect(noConfirm.needsGoalConfirmation).toBe(true);
+    expect(noConfirm.recommendations).toHaveLength(0);
+  });
+
+  it('obiettivo confermato ma trend in palese contraddizione con la fase -> ri-blocca', () => {
+    const conflicting = runCoachAdvisor({
+      profile: { birth_date: '1994-01-01', gender: 'M', fase: 'cut', activity_level: 'moderato', ai_goal_confirmed_at: new Date().toISOString() },
+      measurements: [0, 7, 14, 21].map(d => ({ date: dstr(d), weight: 80 + (21 - d) * 0.1, height: 180 })), // ingrassa mentre è in cut
+      foodLogRows: [0, 1, 2].map(d => ({ log_date: dstr(d), kcal: 3000, protein: 150, carbs: 300, fat: 100 })),
+      workoutSessions: [], checkIns: [], activeWorkout: null,
+    });
+    expect(conflicting.needsGoalConfirmation).toBe(true);
+    expect(conflicting.trendConflictsWithFase).toBe(true);
+  });
+
+  it('scenario completo e coerente -> risultato pieno senza errori', () => {
+    const full = runCoachAdvisor({
+      profile: { birth_date: '1994-01-01', gender: 'M', fase: 'cut', activity_level: 'moderato', ai_goal_confirmed_at: new Date().toISOString() },
+      measurements: [0, 7, 14, 21].map(d => ({ date: dstr(d), weight: 80 - (21 - d) * 0.05, height: 180 })), // cut sano
+      foodLogRows: Array.from({ length: 20 }, (_, i) => ({ log_date: dstr(i), kcal: 2000, protein: 160, carbs: 180, fat: 60 })),
+      workoutSessions: [0, 7, 14, 21].map(d => ({ date: dstr(d), exercises_data: [{ name: 'Squat', sets: [{ weight: 100, reps: 8, done: true }] }] })),
+      checkIns: [0, 3, 6, 9].map(d => ({ date: dstr(d), energy: 7, sleep: 7, soreness: 4 })),
+      activeWorkout: { frequency: 4 },
+    });
+    expect(full.tdee).not.toBeNull();
+    expect(full.needsGoalConfirmation).toBe(false);
+    expect(full.scores.adherence).not.toBeNull();
+  });
+
+  it('sesso "Altro" degrada in modo pulito: tdee null, "sesso" nei campi mancanti, target null', () => {
+    const altroProfile = runCoachAdvisor({
+      profile: { birth_date: '1994-01-01', gender: 'Altro', fase: 'mantenimento', activity_level: 'moderato', ai_goal_confirmed_at: new Date().toISOString() },
+      measurements: [{ date: dstr(0), weight: 70, height: 170 }],
+      foodLogRows: Array.from({ length: 10 }, (_, i) => ({ log_date: dstr(i), kcal: 2000, protein: 100, carbs: 200, fat: 60 })),
+      workoutSessions: [], checkIns: [], activeWorkout: null,
+    });
+    expect(altroProfile.tdee).toBeNull();
+    expect(altroProfile.missingRequiredFields).toContain('sesso');
+    expect(altroProfile.calorieTarget).toBeNull();
+  });
+
+  it('misurazioni non in ordine cronologico non causano crash', () => {
+    expect(() => runCoachAdvisor({
+      profile: { birth_date: '1994-01-01', gender: 'F', fase: 'mantenimento', activity_level: 'leggero', ai_goal_confirmed_at: new Date().toISOString() },
+      measurements: [{ date: dstr(0), weight: 65, height: 165 }, { date: dstr(25), weight: 66, height: 165 }, { date: dstr(10), weight: 65.5, height: 165 }],
+      foodLogRows: [], workoutSessions: [], checkIns: [], activeWorkout: null,
+    })).not.toThrow();
+  });
+});
