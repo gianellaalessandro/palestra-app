@@ -306,14 +306,32 @@ export function normalizeToBlocks(exercises) {
         consumed.add(i);
         consumed.add(partnerIdx);
         const ordered = ex.supersetPair && !partner.supersetPair ? [partner, ex] : [ex, partner];
-        blocks.push({ id: `legacy-${ex.supersetGroup}`, mode: 'superset', config: {}, exercises: ordered.map(toExerciseEntry) });
+        // Prefissi distinti ("sg-" vs "single-"): un supersetGroup e l'indice grezzo di un altro
+        // esercizio possono coincidere numericamente (es. gruppo "1" ed esercizio in posizione 1),
+        // producendo altrimenti due blocchi con lo stesso id — React li confonderebbe come lo
+        // stesso elemento nelle liste (drag&drop, key duplicate) potendo spostare/renderizzare quello sbagliato.
+        blocks.push({ id: `legacy-sg-${ex.supersetGroup}`, mode: 'superset', config: {}, exercises: ordered.map(toExerciseEntry) });
         return;
       }
       // supersetGroup orfano (nessun partner trovato): tratto come esercizio singolo classico.
     }
-    blocks.push({ id: `legacy-${i}`, mode: 'classic', config: {}, exercises: [toExerciseEntry(ex)] });
+    blocks.push({ id: `legacy-single-${i}`, mode: 'classic', config: {}, exercises: [toExerciseEntry(ex)] });
   });
   return blocks;
+}
+
+// Abbina il log di un esercizio di una sessione precedente cercando prima per nome + occorrenza
+// (n-esima volta che quel nome compare nella scheda corrente): stabile anche se la scheda è stata
+// riordinata/modificata, ma distingue comunque due esercizi con lo STESSO nome nella stessa scheda
+// (es. un blocco duplicato) invece di abbinarli entrambi al primo log trovato con quel nome. Solo
+// se non trovato ripiega sulla posizione grezza.
+function findLoggedExercise(exerciseLogs, name, idx, occurrence = 0) {
+  if (!exerciseLogs) return undefined;
+  if (name) {
+    const matches = exerciseLogs.filter(e => e?.name === name);
+    if (matches.length > 0) return matches[Math.min(occurrence, matches.length - 1)];
+  }
+  return exerciseLogs[idx];
 }
 
 // Conta gli esercizi totali di una scheda (vecchio o nuovo formato) per le etichette "N esercizi".
@@ -811,7 +829,7 @@ const addMeasurement = async (clientId, m) => {
       updated_at: new Date().toISOString(),
     };
     const { data: row, error } = await supabase.from('workouts').upsert(payload).select().single();
-    if (error) { console.error('Errore salvataggio scheda:', error); return; }
+    if (error) { console.error('Errore salvataggio scheda:', error); alert('Salvataggio scheda non riuscito, riprova.'); return; }
     setData(d => {
       const list = d.workouts[clientId] || [];
       const mapped = mapSupabaseWorkout(row);
@@ -823,7 +841,7 @@ const addMeasurement = async (clientId, m) => {
 
   const deleteWorkout = async (clientId, wid) => {
     const { error } = await supabase.from('workouts').delete().eq('id', wid);
-    if (error) { console.error('Errore eliminazione scheda:', error); return; }
+    if (error) { console.error('Errore eliminazione scheda:', error); alert('Eliminazione non riuscita, riprova.'); return; }
     setData(d => ({
       ...d,
       workouts: { ...d.workouts, [clientId]: (d.workouts[clientId] || []).filter(w => w.id !== wid) }
@@ -899,7 +917,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
       coach_id: coachId, name: f.name, brand: f.brand || null, category: f.cat,
       serving_size: f.serv, unit: f.unit, kcal: f.kcal, protein: f.p, carbs: f.c, fats: f.f, custom: true,
     }).select().single();
-    if (error) { console.error('Errore salvataggio alimento:', error); return; }
+    if (error) { console.error('Errore salvataggio alimento:', error); alert('Salvataggio alimento non riuscito, riprova.'); return; }
     setData(d => ({ ...d, foods: [...d.foods, mapSupabaseFood(row)] }));
   };
   const updateFood = async (id, patch) => {
@@ -919,14 +937,14 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     if ('c' in patch) payload.carbs = patch.c;
     if ('f' in patch) payload.fats = patch.f;
     const { error } = await supabase.from('foods').update(payload).eq('id', id);
-    if (error) { console.error('Errore aggiornamento alimento:', error); return; }
+    if (error) { console.error('Errore aggiornamento alimento:', error); alert('Aggiornamento alimento non riuscito, riprova.'); return; }
     setData(d => ({ ...d, foods: d.foods.map(f => f.id === id ? { ...f, ...patch } : f) }));
   };
   const deleteFood = async (id) => {
     const existing = data.foods.find(f => f.id === id);
     if (existing?.custom) {
       const { error } = await supabase.from('foods').delete().eq('id', id);
-      if (error) { console.error('Errore eliminazione alimento:', error); return; }
+      if (error) { console.error('Errore eliminazione alimento:', error); alert('Eliminazione non riuscita, riprova.'); return; }
     }
     setData(d => ({ ...d, foods: d.foods.filter(f => f.id !== id) }));
   };
@@ -936,7 +954,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
       athlete_id: clientId, kcal: targets.kcal || null, protein: targets.p || null,
       carbs: targets.c || null, fats: targets.f || null, updated_at: new Date().toISOString(),
     });
-    if (error) console.error('Errore salvataggio obiettivi:', error);
+    if (error) { console.error('Errore salvataggio obiettivi:', error); alert('Salvataggio obiettivi non riuscito, riprova.'); }
   };
 
   // Conferma esplicita dell'obiettivo per l'assistente Coach AI: sblocca i consigli numerici
@@ -964,7 +982,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
       coach_id: coachId, name: e.name, muscle_group: e.muscle, equipment: e.equipment || null,
       video_url: e.videoUrl || null, notes: e.technique || null, custom: true,
     }).select().single();
-    if (error) { console.error('Errore salvataggio esercizio:', error); return; }
+    if (error) { console.error('Errore salvataggio esercizio:', error); alert('Salvataggio esercizio non riuscito, riprova.'); return; }
     setData(d => ({ ...d, exerciseLibrary: [...d.exerciseLibrary, mapSupabaseExercise(row)] }));
   };
   const updateLibraryExercise = async (id, patch) => {
@@ -980,14 +998,14 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     if ('videoUrl' in patch) payload.video_url = patch.videoUrl || null;
     if ('technique' in patch) payload.notes = patch.technique || null;
     const { error } = await supabase.from('exercise_library').update(payload).eq('id', id);
-    if (error) { console.error('Errore aggiornamento esercizio:', error); return; }
+    if (error) { console.error('Errore aggiornamento esercizio:', error); alert('Aggiornamento esercizio non riuscito, riprova.'); return; }
     setData(d => ({ ...d, exerciseLibrary: d.exerciseLibrary.map(e => e.id === id ? { ...e, ...patch } : e) }));
   };
   const deleteLibraryExercise = async (id) => {
     const existing = data.exerciseLibrary.find(e => e.id === id);
     if (existing?.custom) {
       const { error } = await supabase.from('exercise_library').delete().eq('id', id);
-      if (error) { console.error('Errore eliminazione esercizio:', error); return; }
+      if (error) { console.error('Errore eliminazione esercizio:', error); alert('Eliminazione non riuscita, riprova.'); return; }
     }
     setData(d => ({ ...d, exerciseLibrary: d.exerciseLibrary.filter(e => e.id !== id) }));
   };
@@ -997,7 +1015,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     const { error } = await supabase.from('messages').insert({
       athlete_id: clientId, from_role: from, text, read: from === 'coach',
     });
-    if (error) console.error('Errore invio messaggio:', error);
+    if (error) { console.error('Errore invio messaggio:', error); alert('Invio messaggio non riuscito, riprova.'); }
   };
   const markMessagesRead = async (clientId) => {
     setData(d => ({
@@ -1196,7 +1214,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
               workout={view.fromTemplate ? view.fromTemplate : (view.workoutId ? (data.workouts[currentClient.id] || []).find(w => w.id === view.workoutId) : null)}
               exerciseLibrary={data.exerciseLibrary}
               onSave={(w) => { saveWorkout(currentClient.id, w); setView({ name: 'client', clientId: currentClient.id }); }}
-              onSaveAsTemplate={(w) => { saveAsTemplate(w); }}
+              onSaveAsTemplate={(w) => saveAsTemplate(w)}
               onCancel={() => setView({ name: 'client', clientId: currentClient.id })}
               onOpenLibrary={() => setView({ name: 'exerciseLibrary', returnTo: { name: 'editWorkout', clientId: currentClient.id, workoutId: view.workoutId } })}
               onOpenTemplates={() => setView({ name: 'templateLibrary', clientId: currentClient.id })}
@@ -1342,9 +1360,16 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
   const trainedToday = useMemo(() => {
     const now = new Date();
     const oggi = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    // s.date va convertito con lo stesso offset locale di "oggi": confrontando la data UTC grezza,
+    // una sessione salvata tra mezzanotte e l'1-2 di notte in Italia risultava ancora "di ieri" e
+    // non veniva contata tra gli allenamenti di oggi.
+    const localDateStr = (iso) => {
+      const d = new Date(iso);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    };
     return clients.filter(c => {
       const clientSessions = Object.values(sessions?.[c.id] || {}).flat();
-      return clientSessions.some(s => s.date && new Date(s.date).toISOString().slice(0, 10) === oggi);
+      return clientSessions.some(s => s.date && localDateStr(s.date) === oggi);
     }).length;
   }, [clients, sessions]);
   return (
@@ -1590,12 +1615,19 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
 // ---------- CLIENT FORM ----------
 function ClientForm({ client, onSave, onCancel }) {
  const [form, setForm] = useState(client || { name: '', surname: '', clientCode: '', dob: '', gender: '', phone: '', notes: '', fase: 'bulk', activityLevel: '' });
+  const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
   const initials = `${(form.name?.[0] || '?')}${(form.surname?.[0] || '')}`.toUpperCase();
 
-  const submit = () => {
-    if (!form.name.trim()) return alert('Nome obbligatorio');
-    onSave(form);
+  const submit = async () => {
+    if (saving) return;
+    if (!(form.name || '').trim()) return alert('Nome obbligatorio');
+    setSaving(true);
+    try {
+      await onSave(form);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -1758,8 +1790,8 @@ function ClientForm({ client, onSave, onCancel }) {
       <div className="fixed bottom-0 left-0 right-0 z-20 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800 px-4 pt-3 pb-safe" style={{paddingBottom: 'max(12px, env(safe-area-inset-bottom))'}}>
         <div className="max-w-3xl mx-auto flex gap-2">
           <button onClick={onCancel} className="flex-1 py-3 rounded-xl border border-zinc-800 text-zinc-300 font-semibold">Annulla</button>
-          <button onClick={submit} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/30">
-            <Save className="w-4 h-4" /> {client ? 'Aggiorna' : 'Crea cliente'}
+          <button onClick={submit} disabled={saving} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/30 disabled:opacity-50">
+            <Save className="w-4 h-4" /> {saving ? 'Salvataggio...' : client ? 'Aggiorna' : 'Crea cliente'}
           </button>
         </div>
       </div>
@@ -1919,6 +1951,12 @@ function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
     allSessions.flatMap(s => (s.exerciseLogs || []).map(e => e.name)).filter(Boolean)
   )];
   const [selectedEx, setSelectedEx] = useState(exerciseNames[0] || null);
+  // Se il tab resta montato mentre arrivano nuove sessioni (sync realtime) e nessun esercizio era
+  // ancora selezionato (cliente senza sessioni all'apertura), seleziona il primo appena disponibile
+  // invece di restare bloccato su "Nessun dato di carico" finché il coach non tocca un chip a mano.
+  useEffect(() => {
+    if (!selectedEx && exerciseNames.length > 0) setSelectedEx(exerciseNames[0]);
+  }, [exerciseNames.join('|')]);
   const loadChartData = exerciseNames.length > 0 ? allSessions.map(s => {
     const ex = (s.exerciseLogs || []).find(e => e.name === selectedEx);
     let maxW = 0, vol = 0;
@@ -2307,7 +2345,7 @@ const [lightbox, setLightbox] = useState(null);
             </div>
             <div className="flex gap-1">
   <button onClick={() => onEdit(m.id)} className="p-1 text-zinc-500 hover:text-blue-400"><Edit3 className="w-3.5 h-3.5" /></button>
-  <button onClick={() => onDelete(m.id)} className="p-1 text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
+  <button onClick={() => { if (confirm('Eliminare questa misurazione? Le foto allegate andranno perse.')) onDelete(m.id); }} className="p-1 text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
 </div>
           </div>
 
@@ -2572,13 +2610,16 @@ const [uploading, setUploading] = useState(false);
     if (!files.length) return;
     setUploading(true);
     try {
-      const newOnes = await Promise.all(files.map(async f => ({
+      // allSettled invece di Promise.all: un singolo file corrotto/non supportato non deve far
+      // perdere anche le altre foto del batch che si erano già ridimensionate correttamente.
+      const results = await Promise.allSettled(files.map(async f => ({
         tag,
         dataUrl: await resizeImageToDataUrl(f, 800, 0.72),
       })));
-      setPhotos(p => [...p, ...newOnes]);
-    } catch (err) {
-      alert('Errore caricamento foto');
+      const newOnes = results.filter(r => r.status === 'fulfilled').map(r => r.value);
+      const failedCount = results.length - newOnes.length;
+      if (newOnes.length > 0) setPhotos(p => [...p, ...newOnes]);
+      if (failedCount > 0) alert(`${failedCount} foto non caricata/e (formato non supportato o file danneggiato)${newOnes.length > 0 ? ', le altre sono state aggiunte.' : '.'}`);
     } finally {
       setUploading(false);
       e.target.value = ''; // reset input
@@ -3198,7 +3239,7 @@ function WorkoutView({ workout, sessions, onEdit, onBack, onStart, onDeleteSessi
                   <div key={i} className="text-xs">
                     <div className="text-zinc-300 font-medium">{ex.name}</div>
                     <div className="flex flex-wrap gap-1 mt-0.5">
-                      {ex.sets.filter(set => set.done).map((set, j) => (
+                      {(ex.sets || []).filter(set => set.done).map((set, j) => (
                         <span key={j} className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
                           {set.weight || '–'}kg × {set.reps || '–'}
                         </span>
@@ -3508,12 +3549,18 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
   // Flatten blocks (new format) into a linear exercise list, tagging each entry
   // with its originating block so the UI can show a mode header when the block
   // changes — the logging mechanics below stay exactly as before (Fase 1: no live timers).
-  const blocks = useMemo(() => normalizeToBlocks(workout.exercises), [workout.exercises]);
+  // Usa optional chaining su "workout" (può essere undefined se la scheda è stata cancellata da
+  // un altro dispositivo mentre questa sessione era aperta): gli hook sotto vanno comunque
+  // eseguiti sempre nello stesso ordine, il bail-out esplicito è più in basso, prima del render.
+  const blocks = useMemo(() => normalizeToBlocks(workout?.exercises), [workout?.exercises]);
   const flatExercises = useMemo(() => {
     const flat = [];
+    const nameCounts = {};
     blocks.forEach(block => {
       (block.exercises || []).forEach((ex, idxInBlock) => {
-        flat.push({ ...ex, _block: block, _blockIsFirst: idxInBlock === 0 });
+        const occurrence = nameCounts[ex.name] || 0;
+        nameCounts[ex.name] = occurrence + 1;
+        flat.push({ ...ex, _block: block, _blockIsFirst: idxInBlock === 0, _occurrence: occurrence });
       });
     });
     return flat;
@@ -3521,7 +3568,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
   const [logs, setLogs] = useState(() => {
     return flatExercises.map((ex, i) => {
       const setsCount = Math.max(1, parseInt(ex.sets) || 3);
-      const prevEx = lastSession?.exerciseLogs?.[i];
+      const prevEx = findLoggedExercise(lastSession?.exerciseLogs, ex.name, i, ex._occurrence);
       return {
         name: ex.name,
         targetReps: ex.reps,
@@ -3632,11 +3679,19 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
 
   const totalSets = logs.reduce((a, e) => a + e.sets.length, 0);
   const doneSets = logs.reduce((a, e) => a + e.sets.filter(s => s.done).length, 0);
+  // Il ref blocca sincronamente il doppio tap (uno state aggiornato in modo asincrono non basta a
+  // fermare un secondo tap arrivato prima del re-render); lo state pilota invece il feedback
+  // visivo (pulsante disabilitato + etichetta), altrimenti il secondo tap sembra "non fare nulla".
+  const finishedRef = useRef(false);
+  const [finishing, setFinishing] = useState(false);
 
   const finish = () => {
+    if (finishedRef.current) return;
     if (doneSets === 0) {
       if (!confirm('Nessuna serie completata. Salvare comunque?')) return;
     }
+    finishedRef.current = true;
+    setFinishing(true);
     onSave({
       id: uid(),
       date: new Date(startedAt).toISOString(),
@@ -3644,6 +3699,12 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
       exerciseLogs: logs,
     });
   };
+
+  if (!workout) return (
+    <div className="text-zinc-400">
+      Scheda non trovata (potrebbe essere stata eliminata). <button onClick={onCancel} className="text-red-500 underline">Torna indietro</button>
+    </div>
+  );
 
   return (
     <div className="pb-32">
@@ -3793,8 +3854,8 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
       <div className="fixed bottom-0 left-0 right-0 z-20 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800 px-4 py-3">
         <div className="max-w-3xl mx-auto flex gap-2">
           <button onClick={onCancel} className="flex-1 py-3 rounded-xl border border-zinc-800 font-semibold">Annulla</button>
-          <button onClick={finish} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/20">
-            <Save className="w-4 h-4" /> Termina e salva
+          <button onClick={finish} disabled={finishing} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/20 disabled:opacity-50">
+            <Save className="w-4 h-4" /> {finishing ? 'Salvataggio...' : 'Termina e salva'}
           </button>
         </div>
       </div>
@@ -3865,12 +3926,21 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
   }, [period, date, customRange]);
 
   useEffect(() => {
+    // Contatore di generazione invece di un semplice booleano "cancelled": un booleano protegge
+    // solo dalle risposte in arrivo DOPO che l'effetto è stato smontato (cambio giorno/periodo),
+    // ma non da due ricariche innescate in rapida successione dallo STESSO effetto (es. due eventi
+    // realtime ravvicinati) la cui risposta di rete arriva in ordine invertito — in quel caso
+    // "cancelled" resterebbe false per entrambe e quella più vecchia potrebbe sovrascrivere per
+    // ultima lo stato più recente.
+    let generation = 0;
     const loadLog = async () => {
+      const myGeneration = ++generation;
       setLoading(true);
       const { data, error } = await supabase.from('food_log').select('*')
         .eq('user_id', clientId)
         .gte('log_date', fetchSince)
         .order('created_at', { ascending: true });
+      if (myGeneration !== generation) return;
       if (error) console.error('Errore caricamento diario alimentare:', error);
       setRows(data || []);
       setLoading(false);
@@ -3879,9 +3949,9 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
 
     const channel = supabase
       .channel(`realtime-nutrition-${clientId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'food_log', filter: `user_id=eq.${clientId}` }, loadLog)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'food_log', filter: `user_id=eq.${clientId}` }, () => loadLog())
       .subscribe();
-    return () => { supabase.removeChannel(channel); };
+    return () => { generation = -1; supabase.removeChannel(channel); };
   }, [clientId, fetchSince]);
 
   const dayEntries = rows.filter(r => r.log_date === date);
@@ -3890,11 +3960,10 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
     sugars: acc.sugars + Number(e.sugars || 0), fiber: acc.fiber + Number(e.fiber || 0),
   }), { kcal: 0, p: 0, c: 0, f: 0, sugars: 0, fiber: 0 });
 
-  const shiftDate = (days) => {
-    const d = new Date(date);
-    d.setDate(d.getDate() + days);
-    setDate(d.toISOString().slice(0, 10));
-  };
+  // Usa addDaysStr (già corretto per il cambio ora legale, vedi todayStr) invece di un new
+  // Date(date).setDate(...) manuale: sulle due domeniche di cambio ora quest'ultimo restava
+  // bloccato sullo stesso giorno andando avanti, o saltava un giorno intero andando indietro.
+  const shiftDate = (days) => setDate(addDaysStr(date, days));
 
   const t = targets || {};
 
@@ -4023,8 +4092,8 @@ function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEd
                     </div>
                   </div>
                   <div className="text-[10px] text-zinc-500 mt-0.5">
-                    {Math.round(e.kcal)} kcal · P {Number(e.protein).toFixed(1)} · C {Number(e.carbs).toFixed(1)}
-                    {e.sugars != null && ` (zucch. ${Number(e.sugars).toFixed(1)})`} · G {Number(e.fat).toFixed(1)}
+                    {Math.round(Number(e.kcal) || 0)} kcal · P {Number(e.protein || 0).toFixed(1)} · C {Number(e.carbs || 0).toFixed(1)}
+                    {e.sugars != null && ` (zucch. ${Number(e.sugars).toFixed(1)})`} · G {Number(e.fat || 0).toFixed(1)}
                     {e.saturated_fat != null && ` (sat. ${Number(e.saturated_fat).toFixed(1)})`}
                     {e.fiber != null && ` · Fibre ${Number(e.fiber).toFixed(1)}`}
                     {sodiumMg != null && ` · Sodio ${sodiumMg}mg`}
@@ -4314,7 +4383,7 @@ function FoodLibrary({ foods, onAdd, onUpdate, onDelete, onBack }) {
     const query = q.toLowerCase().trim();
     return foods
       .filter(f => filter === 'all' || f.cat === filter)
-      .filter(f => !query || f.name.toLowerCase().includes(query) || (f.brand || '').toLowerCase().includes(query));
+      .filter(f => !query || (f.name || '').toLowerCase().includes(query) || (f.brand || '').toLowerCase().includes(query));
   }, [foods, q, filter]);
 
   return (
@@ -4467,7 +4536,10 @@ function getExpiration(workout) {
   const ms = workout.expiresAt - now;
   const days = Math.ceil(ms / (24 * 60 * 60 * 1000));
   const expDate = new Date(workout.expiresAt).toLocaleDateString('it-IT', { day: '2-digit', month: 'long' });
-  if (days < 0) {
+  // Confronta ms (non days): Math.ceil di un numero negativo vicino allo zero arrotonda a -0, che
+  // con "days < 0" risultava falso — una scheda scaduta da meno di 24h finiva quindi nel ramo
+  // "in scadenza" (ambra) invece che in quello corretto "scaduta" (grigio).
+  if (ms < 0) {
     return {
       label: 'Scaduta',
       color: 'bg-zinc-700 text-zinc-300',
@@ -4522,7 +4594,7 @@ export function ExercisePicker({ exercises, onPick, onClose }) {
     const query = q.toLowerCase().trim();
     return exercises
       .filter(e => muscleFilter === 'all' || e.muscle === muscleFilter)
-      .filter(e => !query || e.name.toLowerCase().includes(query) || (e.equipment || '').toLowerCase().includes(query));
+      .filter(e => !query || (e.name || '').toLowerCase().includes(query) || (e.equipment || '').toLowerCase().includes(query));
   }, [exercises, q, muscleFilter]);
 
   return (
@@ -4597,7 +4669,7 @@ function ExerciseLibrary({ exercises, onAdd, onUpdate, onDelete, onBack }) {
     const query = q.toLowerCase().trim();
     return exercises
       .filter(e => muscleFilter === 'all' || e.muscle === muscleFilter)
-      .filter(e => !query || e.name.toLowerCase().includes(query) || (e.equipment || '').toLowerCase().includes(query));
+      .filter(e => !query || (e.name || '').toLowerCase().includes(query) || (e.equipment || '').toLowerCase().includes(query));
   }, [exercises, q, muscleFilter]);
 
   return (
@@ -4791,7 +4863,13 @@ function MessagesInbox({ clients, messages, onBack, onOpenChat }) {
 function ChatView({ client, messages, onBack, onSend, onMarkRead }) {
   const [draft, setDraft] = useState('');
   const bottomRef = useRef(null);
-  useEffect(() => { onMarkRead(); }, []);
+  // Richiamato anche quando arrivano nuovi messaggi (non solo al mount): senza [messages.length],
+  // un messaggio dell'atleta ricevuto mentre la chat è già aperta restava "read: false" sul server,
+  // continuando a contare come non letto nel badge dell'inbox anche se il coach lo sta guardando.
+  // Il controllo "hasUnread" evita di rifare inutilmente il giro (remap + scrittura Supabase) anche
+  // quando il cambiamento è solo un nuovo messaggio del coach stesso, già read:true alla creazione.
+  const hasUnread = messages.some(m => m.from === 'athlete' && !m.read);
+  useEffect(() => { if (hasUnread) onMarkRead(); }, [hasUnread]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
 
   const send = () => {
@@ -4880,7 +4958,9 @@ function CheckInsInbox({ clients, checkIns, onBack }) {
   const weekAgo = Date.now() - 7*24*60*60*1000;
   const recentResponses = allCheckIns.filter(c => new Date(c.date).getTime() > weekAgo);
   const respondedIds = new Set(recentResponses.map(c => c.client.id));
-  const waitingCount = opted.length - respondedIds.size;
+  // Contato sui soli clienti "opted" (non su tutti i rispondenti): un cliente che risponde e poi
+  // disattiva il check-in nella stessa settimana non deve poter far scendere il conteggio sotto 0.
+  const waitingCount = opted.filter(c => !respondedIds.has(c.id)).length;
 
   return (
     <div>

@@ -59,6 +59,7 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
       .on('postgres_changes', { event: '*', schema: 'public', table: 'measurements', filter: `athlete_id=eq.${athleteId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'workout_sessions', filter: `athlete_id=eq.${athleteId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'check_ins', filter: `athlete_id=eq.${athleteId}` }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'workouts', filter: `athlete_id=eq.${athleteId}` }, load)
       .subscribe();
     return () => { cancelled = true; supabase.removeChannel(channel); };
   }, [athleteId]);

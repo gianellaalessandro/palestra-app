@@ -166,6 +166,128 @@ export function assessWeeklyDietReport({ avgKcal, avgProtein, daysLogged, target
   return messages;
 }
 
+// ---------- SUGGERIMENTI PASTO IN TEMPO REALE ----------
+// A differenza di assessWeeklyDietReport (bilancio SETTIMANALE, per il coach): questi consigli
+// sono per l'atleta, durante la GIORNATA stessa, con l'obiettivo di rispettare il piano già
+// assegnato dal coach (nutrition_targets) — mai proporne uno diverso. Alimenti concreti scelti tra
+// quelli già presenti in app (libreria del coach, database generico, preferiti dell'utente):
+// nessuna chiamata esterna, nessun costo aggiuntivo. Senza un target impostato dal coach per un
+// dato macro, quel macro non genera alcun consiglio — mai un numero senza un obiettivo reale a cui
+// riferirlo.
+const MEAL_SUGGESTION_KCAL_MARGIN = 100; // scarto kcal sotto/sopra cui non segnaliamo "vicino/superato"
+const MEAL_SUGGESTION_MIN_GAP_G = 8; // sotto questa soglia di grammi mancanti/in eccesso non segnaliamo nulla
+const NUTRIENT_MIN_PER_100G = { p: 12, c: 15, f: 8 }; // soglia minima per considerare un alimento una "fonte" di quel macro
+const NUTRIENT_LABELS = { p: 'proteine', c: 'carboidrati', f: 'grassi' };
+// Alimenti già noti al cliente (preferiti) o aggiunti apposta dal coach hanno la precedenza, a
+// parità di efficienza nutrizionale, su un alimento generico mai usato prima: più probabile che
+// vengano davvero mangiati. Non ribalta mai una differenza di efficienza marcata, la spunta solo
+// nei casi comparabili.
+const SOURCE_PRIORITY = { favorite: 1.15, coach: 1.08, generic: 1 };
+
+// Grammi del nutriente per 100 kcal: più alto è, più l'alimento fornisce quel nutriente "a basso
+// costo calorico" — utile soprattutto quando il budget di kcal residuo è stretto (stessa logica
+// per cui un PT consiglia petto di pollo/yogurt greco 0% invece di un alimento ugualmente
+// proteico ma molto più calorico).
+function nutrientEfficiency(food, key) {
+  const perHundred = Number(food[key]) || 0;
+  const kcal = Number(food.kcal) || 0;
+  if (kcal <= 0) return perHundred > 0 ? Infinity : 0;
+  return (perHundred / kcal) * 100;
+}
+
+// Sceglie, tra gli alimenti candidati, quelli più adatti a colmare i grammi mancanti di un
+// singolo macronutriente, con una quantità realistica per un pasto (mai "2g" o "1.2kg" di un
+// alimento). Restituisce al più maxResults alimenti distinti, dal più al meno efficiente.
+export function suggestFoodsForNutrient({ key, gramsNeeded, candidateFoods, maxResults = 2 }) {
+  if (!gramsNeeded || gramsNeeded < MEAL_SUGGESTION_MIN_GAP_G) return [];
+  const minPer100g = NUTRIENT_MIN_PER_100G[key] || 10;
+  const candidates = (candidateFoods || [])
+    .filter(f => f && f.n && Number.isFinite(Number(f[key])) && Number(f[key]) >= minPer100g)
+    .map(f => {
+      const per100g = Number(f[key]);
+      const grams = Math.round((gramsNeeded / per100g) * 100);
+      const priority = SOURCE_PRIORITY[f.source] || 1;
+      return {
+        name: f.n, grams, kcal: Math.round(((Number(f.kcal) || 0) * grams) / 100),
+        score: nutrientEfficiency(f, key) * priority,
+      };
+    })
+    // Scarta quantità non realistiche per un singolo alimento in un pasto: troppo poco (sotto i
+    // 20g, praticamente un assaggio) o troppo (sopra i 400g, non un suggerimento credibile).
+    .filter(c => c.grams >= 20 && c.grams <= 400)
+    .sort((a, b) => b.score - a.score);
+  const seen = new Set();
+  const picked = [];
+  for (const c of candidates) {
+    if (seen.has(c.name)) continue;
+    seen.add(c.name);
+    picked.push({ name: c.name, grams: c.grams, kcal: c.kcal });
+    if (picked.length >= maxResults) break;
+  }
+  return picked;
+}
+
+// Orchestratore: confronta quanto già assunto oggi (consumed) con l'obiettivo del coach
+// (targets, stesso schema di nutrition_targets: kcal/protein/carbs/fats) e produce consigli
+// concreti e coerenti tra loro. Se le kcal sono già ampiamente superate, non propone di
+// aggiungere altri carboidrati/grassi (contraddirebbe "mangia più leggero"): le proteine restano
+// comunque suggerite, perché a parità di sforamento calorico è la correzione giusta per il resto
+// della giornata (meno carbo/grassi, non meno proteine).
+export function generateMealSuggestions({ targets, consumed, candidateFoods, fase }) {
+  if (!targets) return [];
+  const remaining = {
+    kcal: targets.kcal != null ? Math.round(targets.kcal - (Number(consumed?.kcal) || 0)) : null,
+    p: targets.protein != null ? Math.round((targets.protein - (Number(consumed?.p) || 0)) * 10) / 10 : null,
+    c: targets.carbs != null ? Math.round((targets.carbs - (Number(consumed?.c) || 0)) * 10) / 10 : null,
+    f: targets.fats != null ? Math.round((targets.fats - (Number(consumed?.f) || 0)) * 10) / 10 : null,
+  };
+  const suggestions = [];
+  const kcalAmpiamenteSuperate = remaining.kcal != null && remaining.kcal < -MEAL_SUGGESTION_KCAL_MARGIN;
+
+  if (remaining.kcal != null) {
+    if (kcalAmpiamenteSuperate) {
+      suggestions.push({
+        id: 'kcal-superate', severity: 'warning', nutrient: null,
+        message: `Hai superato di circa ${Math.abs(remaining.kcal)} kcal l'obiettivo di oggi: per il prossimo pasto scegli qualcosa di più leggero (fonte proteica magra e verdura, poco condimento).`,
+        basis: { remainingKcal: remaining.kcal },
+      });
+    } else if (remaining.kcal <= MEAL_SUGGESTION_KCAL_MARGIN) {
+      suggestions.push({
+        id: 'kcal-quasi-raggiunte', severity: 'info', nutrient: null,
+        message: `Hai quasi raggiunto il tuo obiettivo di oggi (circa ${Math.max(0, remaining.kcal)} kcal rimaste): per l'ultimo pasto scegli una fonte proteica magra e verdura.`,
+        basis: { remainingKcal: remaining.kcal },
+      });
+    }
+  }
+
+  ['p', 'c', 'f'].forEach(key => {
+    const gap = remaining[key];
+    if (gap == null) return;
+    if (gap > MEAL_SUGGESTION_MIN_GAP_G) {
+      // Con le kcal già ampiamente superate, aggiungere altri carboidrati/grassi contraddirebbe
+      // il consiglio di alleggerire: solo le proteine restano una correzione coerente in quel caso.
+      if (kcalAmpiamenteSuperate && key !== 'p') return;
+      const foods = suggestFoodsForNutrient({ key, gramsNeeded: gap, candidateFoods });
+      if (foods.length === 0) return;
+      const opzioni = foods.map(f => `${f.grams}g di ${f.name}`).join(' oppure ');
+      const notaFase = key === 'p' && fase === 'bulk' ? ' Le proteine contano doppio in fase Bulk, per sostenere la crescita muscolare.' : '';
+      suggestions.push({
+        id: `${key}-basso`, severity: 'action', nutrient: key,
+        message: `Ti mancano circa ${Math.round(Math.abs(gap))}g di ${NUTRIENT_LABELS[key]}. Potresti aggiungere ${opzioni}.${notaFase}`,
+        basis: { gap, foods },
+      });
+    } else if (gap < -MEAL_SUGGESTION_MIN_GAP_G) {
+      suggestions.push({
+        id: `${key}-alto`, severity: 'info', nutrient: key,
+        message: `Hai già superato l'obiettivo di ${NUTRIENT_LABELS[key]} di oggi di circa ${Math.round(Math.abs(gap))}g: nei prossimi pasti puoi limitarne le fonti.`,
+        basis: { gap },
+      });
+    }
+  });
+
+  return suggestions;
+}
+
 // Bilancio calorico giornaliero implicito dal trend di peso reale, indipendente dal diario:
 // 1 kg di variazione di massa corporea ≈ 7700 kcal (approssimazione standard, stessa usata da
 // strumenti come MacroFactor per validare il self-report).
@@ -216,6 +338,47 @@ export function computeRecoveryScore(checkIns, windowDays = 14) {
   const energy = avg('energy'), sleep = avg('sleep'), soreness = avg('soreness');
   const score = ((energy + sleep + (10 - soreness)) / 30) * 100;
   return Math.round(Math.max(0, Math.min(100, score)));
+}
+
+// Percentuale di scarico per un singolo esercizio già identificato in stallo (il chiamante decide
+// SE scaricare; questa funzione decide solo DI QUANTO). Non un valore fisso: è la somma di segnali
+// osservabili, ciascuno limitato e documentato, sul presupposto che uno stallo di 2 sedute con un
+// solo rep mancante non giustifichi lo stesso scarico di uno stallo di 5 sedute con metà serie
+// saltate. Il totale resta sempre clampato in un range professionalmente sensato — mai uno scarico
+// simbolico che non produce recupero, mai uno scarico che affossa la progressione oltre il necessario.
+const DELOAD_BASE_PCT = 10;
+const DELOAD_MIN_PCT = 8;
+const DELOAD_MAX_PCT = 25;
+export function computeDeloadPercent({ consecutiveFailedSessions, avgCompletionRate, categoria, recoveryScore }) {
+  let pct = DELOAD_BASE_PCT;
+
+  // Ogni sessione fallita oltre la soglia minima che ha fatto scattare lo stallo (2-3 a seconda
+  // della fase, decise dal chiamante) approfondisce lo scarico: +2% a sessione, fino a +8 — uno
+  // stallo cronico pesa più di uno appena rilevato, ma non in modo illimitato.
+  const extraSessions = Math.max(0, Math.round(consecutiveFailedSessions || 0) - 2);
+  pct += Math.min(8, extraSessions * 2);
+
+  // Quanto si è mancato, non solo se: avgCompletionRate è la frazione media di serie/ripetizioni
+  // portate a termine nelle sedute in stallo (1 = quasi tutto completato, 0 = quasi nulla). Fermarsi
+  // a un rep dall'obiettivo non è lo stesso segnale di fermarsi a metà scheda.
+  if (avgCompletionRate != null && Number.isFinite(avgCompletionRate)) {
+    const shortfall = Math.max(0, Math.min(1, 1 - avgCompletionRate));
+    pct += shortfall * 8; // fino a +8 quando il completamento medio è vicino allo 0%
+  }
+
+  // I multiarticolari accumulano più fatica sistemica/neurale dei monoarticolari a parità di
+  // stallo: stessa distinzione già usata per lo step di progressione (stepPercent in
+  // calcolaSuggerimentoCarico), applicata simmetricamente allo scarico.
+  if (categoria && categoria !== 'isolamento') pct += 2;
+
+  // Stato di recupero da check-in soggettivi (computeRecoveryScore): con dati insufficienti (null)
+  // nessuna correzione viene applicata — mai un aggiustamento inventato senza il dato che lo giustifichi.
+  if (recoveryScore != null) {
+    if (recoveryScore < 40) pct += 5;
+    else if (recoveryScore > 75) pct -= 3;
+  }
+
+  return Math.round(Math.max(DELOAD_MIN_PCT, Math.min(DELOAD_MAX_PCT, pct)));
 }
 
 // Tonnellaggio settimanale (stesso calcolo di sessionVolume in CoachAnalytics.jsx) + proxy di

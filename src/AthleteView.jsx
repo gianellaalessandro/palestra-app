@@ -2,6 +2,7 @@ import React, { useContext, useState, useEffect, useMemo, useRef, Suspense, lazy
 import { UserContext } from './AuthGate.jsx';
 import { supabase } from './supabase.js';
 import { X, Plus, Save } from 'lucide-react';
+import { computeRecoveryScore, computeDeloadPercent } from './coachAdvisor.js';
 
 const DietTracker = lazy(() => import('./DietTracker.jsx'));
 const AthleteAdvisorView = lazy(() => import('./AthleteAdvisorView.jsx'));
@@ -10,6 +11,21 @@ const AthleteAdvisorView = lazy(() => import('./AthleteAdvisorView.jsx'));
 function uid() { 
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
+// Abbina il log di un esercizio di una sessione precedente cercando prima per nome + occorrenza
+// (n-esima volta che quel nome compare nella scheda corrente, non la posizione assoluta): stabile
+// anche se il coach ha riordinato/inserito/rimosso esercizi diversi, ma distingue comunque due
+// esercizi con lo STESSO nome nella stessa scheda (es. un blocco duplicato con "Panca piana"
+// pesante e "Panca piana" leggera) invece di abbinarli entrambi al primo log trovato con quel nome.
+// Solo se non trovato ripiega sulla posizione grezza.
+function findLoggedExercise(exerciseLogs, name, idx, occurrence = 0) {
+  if (!exerciseLogs) return undefined;
+  if (name) {
+    const matches = exerciseLogs.filter(e => e?.name === name);
+    if (matches.length > 0) return matches[Math.min(occurrence, matches.length - 1)];
+  }
+  return exerciseLogs[idx];
+}
+
 function formatDuration(sec) {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
@@ -65,12 +81,15 @@ function normalizeToBlocks(exercises) {
         consumed.add(i);
         consumed.add(partnerIdx);
         const ordered = ex.supersetPair && !partner.supersetPair ? [partner, ex] : [ex, partner];
-        blocks.push({ id: `legacy-${ex.supersetGroup}`, mode: 'superset', config: {}, exercises: ordered.map(toExerciseEntry) });
+        // Prefissi distinti ("sg-" vs "single-"): un supersetGroup e l'indice grezzo di un altro
+        // esercizio possono coincidere numericamente, producendo altrimenti due blocchi con lo
+        // stesso id (key duplicate/possibile scambio di stato tra i due nel rendering).
+        blocks.push({ id: `legacy-sg-${ex.supersetGroup}`, mode: 'superset', config: {}, exercises: ordered.map(toExerciseEntry) });
         return;
       }
       // supersetGroup orfano (nessun partner trovato): tratto come esercizio singolo classico.
     }
-    blocks.push({ id: `legacy-${i}`, mode: 'classic', config: {}, exercises: [toExerciseEntry(ex)] });
+    blocks.push({ id: `legacy-single-${i}`, mode: 'classic', config: {}, exercises: [toExerciseEntry(ex)] });
   });
   return blocks;
 }
@@ -242,10 +261,15 @@ function ProgressView({ athleteId, onClose }) {
   useEffect(() => {
     const load = async () => {
       if (!athleteId) { setLoading(false); return; }
-      const { data, error } = await supabase.from('measurements').select('*').eq('athlete_id', athleteId).order('date', { ascending: false });
-      if (error) console.error('Errore caricamento misurazioni:', error);
-      setRows(data || []);
-      setLoading(false);
+      try {
+        const { data, error } = await supabase.from('measurements').select('*').eq('athlete_id', athleteId).order('date', { ascending: false });
+        if (error) console.error('Errore caricamento misurazioni:', error);
+        setRows(data || []);
+      } catch (err) {
+        console.error('Errore caricamento misurazioni:', err);
+      } finally {
+        setLoading(false);
+      }
     };
     load();
   }, [athleteId]);
@@ -345,7 +369,10 @@ function ProgressView({ athleteId, onClose }) {
   );
 }
 // ---------- CALCOLO SUGGERIMENTO CARICO ----------
-function calcolaSuggerimentoCarico({ prevExLog, categoria, storicoCompletamento, fase }) {
+// storicoRecente: array (dal più vecchio al più recente) di { done, completionRate } per le
+// sessioni recenti in cui questo esercizio è stato effettivamente loggato — non solo un booleano,
+// serve a calcolare sia la lunghezza reale dello stallo sia quanto si è mancato (computeDeloadPercent).
+function calcolaSuggerimentoCarico({ prevExLog, categoria, storicoRecente, fase, recoveryScore }) {
   if (!prevExLog || !prevExLog.sets || prevExLog.sets.length === 0) return null;
   const pesoAttuale = Number(prevExLog.sets[0].weight) || 0;
   if (!pesoAttuale) return null;
@@ -355,12 +382,31 @@ function calcolaSuggerimentoCarico({ prevExLog, categoria, storicoCompletamento,
   const FASE_MOLT = { bulk: 1, mantenimento: 0.5, cut: 0 };
   const SOGLIA_PLATEAU = { bulk: 2, mantenimento: 2, cut: 3 };
   const soglia = SOGLIA_PLATEAU[fase] || 2;
-  const ultime = storicoCompletamento.slice(-soglia);
-  const inPlateau = ultime.length === soglia && ultime.every(c => c === false);
+  const storico = storicoRecente || [];
+  const ultime = storico.slice(-soglia);
+  const inPlateau = ultime.length === soglia && ultime.every(c => c.done === false);
   const arrotonda = (p) => { const step = p < 20 ? 0.5 : 1.25; return Math.round(p / step) * step; };
 
   if (inPlateau) {
-    return { tipo: 'deload', peso: arrotonda(pesoAttuale * 0.9), messaggio: `${soglia} sedute di fila senza completare le serie. Scarico del 10%.` };
+    // Quante sedute consecutive (a ritroso da quella più recente) hanno fallito, anche oltre la
+    // soglia minima che ha fatto scattare il controllo: uno stallo di 5 sedute è più serio di uno
+    // appena rilevato a 2, e la profondità dello scarico (computeDeloadPercent) deve rifletterlo —
+    // mai una percentuale fissa uguale per tutti gli stalli e tutti gli esercizi.
+    let consecutiveFailedSessions = 0;
+    for (let i = storico.length - 1; i >= 0; i--) {
+      if (storico[i].done === false) consecutiveFailedSessions++;
+      else break;
+    }
+    const falliteRecenti = storico.slice(storico.length - consecutiveFailedSessions);
+    const avgCompletionRate = falliteRecenti.length > 0
+      ? falliteRecenti.reduce((a, c) => a + c.completionRate, 0) / falliteRecenti.length
+      : null;
+    const percentuale = computeDeloadPercent({ consecutiveFailedSessions, avgCompletionRate, categoria, recoveryScore });
+    const peso = arrotonda(pesoAttuale * (1 - percentuale / 100));
+    return {
+      tipo: 'deload', peso, pesoPrecedente: pesoAttuale, percentuale,
+      messaggio: `${consecutiveFailedSessions} sedute di fila senza completare le serie: scarico calcolato in base a stallo, tipo di esercizio${recoveryScore != null ? ' e recupero recente' : ''}.`,
+    };
   }
   if (!tutteCompletate) {
     return { tipo: 'ripeti', peso: pesoAttuale, messaggio: 'Non hai completato tutte le serie. Riprova con lo stesso carico.' };
@@ -605,7 +651,7 @@ function BlockTimer({ block }) {
 }
 
 // ---------- WORKOUT SESSION (timer + serie) ----------
-function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
+function WorkoutSession({ workout, previousSessions, onSave, onCancel, recoveryScore = null }) {
   const lastSession = previousSessions[previousSessions.length - 1];
   const { profile } = useContext(UserContext);
   const fase = profile?.fase || 'bulk';
@@ -615,17 +661,38 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
   const blocks = useMemo(() => normalizeToBlocks(workout.exercises), [workout.exercises]);
   const flatExercises = useMemo(() => {
     const flat = [];
+    const nameCounts = {};
     blocks.forEach(block => {
       (block.exercises || []).forEach((ex, idxInBlock) => {
-        flat.push({ ...ex, _block: block, _blockIsFirst: idxInBlock === 0 });
+        // _occurrence: quante volte questo nome è già comparso prima in questa scheda (0-based).
+        // Serve a findLoggedExercise per distinguere due esercizi omonimi (blocco duplicato).
+        const occurrence = nameCounts[ex.name] || 0;
+        nameCounts[ex.name] = occurrence + 1;
+        flat.push({ ...ex, _block: block, _blockIsFirst: idxInBlock === 0, _occurrence: occurrence });
       });
     });
     return flat;
   }, [blocks]);
+  // Precalcolato una sola volta (previousSessions non cambia durante la sessione), invece che ad
+  // ogni render dentro il map di logs più sotto: senza, ogni tap su un singolo peso/rip. rifaceva
+  // questo giro su tutto lo storico per OGNI esercizio. Somma diretta invece di Math.max(0, ...arr):
+  // uno storico molto lungo con lo spread può superare il limite di argomenti di una funzione.
+  const recordStoricoByIdx = useMemo(() => {
+    return flatExercises.map((ex, exIdx) => {
+      let max = 0;
+      previousSessions.forEach(s => {
+        (findLoggedExercise(s.exerciseLogs, ex.name, exIdx, ex._occurrence)?.sets || []).forEach(x => {
+          const w = Number(x.weight) || 0;
+          if (w > max) max = w;
+        });
+      });
+      return max;
+    });
+  }, [previousSessions, flatExercises]);
   const [logs, setLogs] = useState(() =>
     flatExercises.map((ex, i) => {
       const setsCount = Math.max(1, parseInt(ex.sets) || 3);
-      const prevEx = lastSession?.exerciseLogs?.[i];
+      const prevEx = findLoggedExercise(lastSession?.exerciseLogs, ex.name, i, ex._occurrence);
       return {
         name: ex.name,
         targetReps: ex.reps,
@@ -718,9 +785,15 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
   }, []);
   // Protezione anche dal tasto/gesture "indietro": senza una voce di history dedicata, il primo
   // "indietro" durante un allenamento uscirebbe direttamente dall'app.
+  // skipPopRef distingue un "indietro" reale dell'utente da quello programmatico che facciamo noi
+  // per consumare questa stessa entry quando si esce con Salva/Annulla (pulsanti, non gesture):
+  // senza, quella entry restava lì per sempre e il tasto indietro del browser doveva "assorbirla"
+  // a vuoto una volta per ogni allenamento completato in quella sessione, prima di funzionare di nuovo.
+  const skipPopRef = useRef(false);
   useEffect(() => {
     window.history.pushState({ workoutGuard: true }, '');
     const handlePopState = () => {
+      if (skipPopRef.current) { skipPopRef.current = false; return; }
       if (doneSetsRef.current > 0) {
         if (window.confirm(`Uscire dall'allenamento? ${doneSetsRef.current} serie già segnate andranno perse.`)) {
           onCancel();
@@ -736,12 +809,18 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- doneSets letto via ref per non ripushare stato ad ogni serie segnata
   }, []);
 
+  const exitWorkout = (afterExit) => {
+    skipPopRef.current = true;
+    window.history.back();
+    afterExit();
+  };
+
  const [isSaving, setIsSaving] = useState(false);
   const finish = () => {
     if (isSaving) return;
     if (doneSets === 0 && !window.confirm('Nessuna serie completata. Salvare comunque?')) return;
     setIsSaving(true);
-    onSave({ id: uid(), date: new Date(startedAt).toISOString(), durationSec: elapsedSec, exerciseLogs: logs });
+    exitWorkout(() => onSave({ id: uid(), date: new Date(startedAt).toISOString(), durationSec: elapsedSec, exerciseLogs: logs }));
   };
 
   return (
@@ -801,14 +880,21 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                   Obiettivo: {ex.targetReps || '–'} rip. · Recupero {ex.targetRest || '–'}
                 </div>
                 {(() => {
-                  const prevExLog = lastSession?.exerciseLogs?.[exIdx];
+                  const occurrence = flatExercises[exIdx]?._occurrence || 0;
+                  const prevExLog = findLoggedExercise(lastSession?.exerciseLogs, ex.name, exIdx, occurrence);
                   if (!prevExLog) return null;
                   const categoria = flatExercises[exIdx]?.categoria || 'multiarticolare';
-                  const storico = previousSessions.slice(-3).map(s => {
-                    const e = s.exerciseLogs?.[exIdx];
-                    return e?.sets?.length > 0 ? e.sets.every(x => x.done) : null;
+                  // Finestra più ampia di prima (8 invece di 3): non serve solo a rilevare lo stallo
+                  // (soglia 2-3) ma anche a misurarne la lunghezza reale oltre quella soglia, per
+                  // calcolare una percentuale di scarico proporzionata invece che fissa.
+                  const storico = previousSessions.slice(-8).map(s => {
+                    const e = findLoggedExercise(s.exerciseLogs, ex.name, exIdx, occurrence);
+                    if (!e?.sets?.length) return null;
+                    const totale = e.sets.length;
+                    const fatte = e.sets.filter(x => x.done).length;
+                    return { done: fatte === totale, completionRate: totale > 0 ? fatte / totale : 0 };
                   }).filter(v => v !== null);
-                  const sugg = calcolaSuggerimentoCarico({ prevExLog, categoria, storicoCompletamento: storico, fase });
+                  const sugg = calcolaSuggerimentoCarico({ prevExLog, categoria, storicoRecente: storico, fase, recoveryScore });
                   if (!sugg) return null;
                   const colori = {
                     sali: { bg: 'rgba(34,197,94,0.12)', border: 'rgba(34,197,94,0.3)', text: '#4ade80' },
@@ -817,7 +903,10 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                     deload: { bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.3)', text: '#f87171' },
                   };
                   const c = colori[sugg.tipo];
-                  const titolo = sugg.tipo === 'sali' ? `Oggi prova con ${sugg.peso}kg` : sugg.tipo === 'ripeti' ? `Oggi resta su ${sugg.peso}kg` : sugg.tipo === 'mantieni' ? `Oggi mantieni ${sugg.peso}kg` : `Oggi scarica a ${sugg.peso}kg`;
+                  const titolo = sugg.tipo === 'sali' ? `Oggi prova con ${sugg.peso}kg`
+                    : sugg.tipo === 'ripeti' ? `Oggi resta su ${sugg.peso}kg`
+                    : sugg.tipo === 'mantieni' ? `Oggi mantieni ${sugg.peso}kg`
+                    : `Ultimo carico ${sugg.pesoPrecedente}kg → Carico consigliato ${sugg.peso}kg (-${sugg.percentuale}%)`;
                   return (
                     <div style={{ background: c.bg, border: `1px solid ${c.border}`, borderRadius: '8px', padding: '10px 12px', marginBottom: '10px' }}>
                       <div style={{ fontWeight: 'bold', fontSize: '13px', color: c.text }}>{titolo}</div>
@@ -827,10 +916,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
                 
                 })()}
                 {(() => {
-                  const recordStorico = Math.max(0, ...previousSessions.flatMap(s => {
-                    const e = s.exerciseLogs?.[exIdx];
-                    return e?.sets?.map(x => Number(x.weight) || 0) || [];
-                  }));
+                  const recordStorico = recordStoricoByIdx[exIdx] || 0;
                   if (recordStorico === 0) return null;
                   const setPR = ex.sets.find(s => s.done && Number(s.weight) > recordStorico);
                   if (!setPR) return null;
@@ -903,7 +989,7 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel }) {
       {/* Bottom action bar */}
       <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 65, background: 'rgba(9,9,11,0.95)', backdropFilter: 'blur(16px)', borderTop: '1px solid #27272a', padding: '12px 16px' }}>
         <div style={{ display: 'flex', gap: '8px', maxWidth: '600px', margin: '0 auto' }}>
-          <button onClick={() => { if (doneSets === 0 || window.confirm(`Annullare l'allenamento? ${doneSets} serie già segnate andranno perse.`)) onCancel(); }} style={{ flex: 1, padding: '14px', borderRadius: '12px', border: '1px solid #27272a', background: 'none', color: 'white', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>Annulla</button>
+          <button onClick={() => { if (doneSets === 0 || window.confirm(`Annullare l'allenamento? ${doneSets} serie già segnate andranno perse.`)) exitWorkout(onCancel); }} style={{ flex: 1, padding: '14px', borderRadius: '12px', border: '1px solid #27272a', background: 'none', color: 'white', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>Annulla</button>
             <button onClick={finish} disabled={isSaving} style={{ flex: 2, padding: '14px', borderRadius: '12px', border: 'none', background: isSaving ? '#7f1d1d' : '#ef4444', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: isSaving ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 4px 16px rgba(239,68,68,0.3)', opacity: isSaving ? 0.7 : 1 }}> 
             <Save size={16} /> {isSaving ? 'Salvataggio...' : 'Termina e salva'}
           </button>
@@ -919,41 +1005,46 @@ function AthleteWorkouts({ athleteId, onClose }) {
   const [workouts, setWorkouts] = useState([]);
   const [sessions, setSessions] = useState({}); // { workoutId: [session, ...] }
   const [activeWorkout, setActiveWorkout] = useState(null); // workout in corso
+  const [recoveryScore, setRecoveryScore] = useState(null);
 
   useEffect(() => {
     const load = async () => {
       if (!athleteId) { setLoading(false); return; }
-      const { data: wrows, error: we } = await supabase
-        .from('workouts')
-        .select('*')
-        .eq('athlete_id', athleteId)
-        .order('created_at', { ascending: false });
-      if (we) console.error('Errore caricamento schede:', we);
+      try {
+        // 3 query indipendenti (tabelle diverse, nessuna dipende dall'esito delle altre): in
+        // parallelo invece che in sequenza. I check-in servono al Coach AI per pesare lo scarico
+        // sul reale stato di recupero (computeDeloadPercent), non solo su stallo/tipo esercizio.
+        const [{ data: wrows, error: we }, { data: srows, error: se }, { data: cirows, error: ce }] = await Promise.all([
+          supabase.from('workouts').select('*').eq('athlete_id', athleteId).order('created_at', { ascending: false }),
+          supabase.from('workout_sessions').select('*').eq('athlete_id', athleteId).order('date', { ascending: true }),
+          supabase.from('check_ins').select('*').eq('athlete_id', athleteId).order('date', { ascending: false }).limit(30),
+        ]);
+        if (we) console.error('Errore caricamento schede:', we);
+        if (se) console.error('Errore caricamento sessioni:', se);
+        if (ce) console.error('Errore caricamento check-in:', ce);
 
-      const { data: srows, error: se } = await supabase
-        .from('workout_sessions')
-        .select('*')
-        .eq('athlete_id', athleteId)
-        .order('date', { ascending: true });
-      if (se) console.error('Errore caricamento sessioni:', se);
+        const grouped = {};
+        (srows || []).forEach(s => {
+          const wid = s.workout_id;
+          if (!grouped[wid]) grouped[wid] = [];
+          grouped[wid].push({ id: s.id, date: s.date, durationSec: (s.duration_minutes || 0) * 60, exerciseLogs: s.exercises_data || [] });
+        });
 
-      const grouped = {};
-      (srows || []).forEach(s => {
-        const wid = s.workout_id;
-        if (!grouped[wid]) grouped[wid] = [];
-        grouped[wid].push({ id: s.id, date: s.date, durationSec: (s.duration_minutes || 0) * 60, exerciseLogs: s.exercises_data || [] });
-      });
-
-      setWorkouts((wrows || []).map(row => ({
-        id: row.id,
-        name: row.name,
-        description: row.description || '',
-        exercises: row.exercises || [],
-       createdAt: row.created_at,
-        expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : null,
-      })));
-      setSessions(grouped);
-      setLoading(false);
+        setWorkouts((wrows || []).map(row => ({
+          id: row.id,
+          name: row.name,
+          description: row.description || '',
+          exercises: row.exercises || [],
+         createdAt: row.created_at,
+          expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : null,
+        })));
+        setSessions(grouped);
+        setRecoveryScore(computeRecoveryScore(cirows || []));
+      } catch (err) {
+        console.error('Errore caricamento schede/sessioni:', err);
+      } finally {
+        setLoading(false);
+      }
     };
     load();
   }, [athleteId]);
@@ -1004,6 +1095,7 @@ function AthleteWorkouts({ athleteId, onClose }) {
         previousSessions={sessions[activeWorkout.id] || []}
         onSave={(s) => saveSession(activeWorkout.id, s)}
         onCancel={() => setActiveWorkout(null)}
+        recoveryScore={recoveryScore}
       />
     );
   }
@@ -1174,14 +1266,19 @@ function AthleteChat({ athleteId, onClose }) {
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
 
   const loadMessages = async () => {
-    const { data, error } = await supabase
-      .from('messages')
-      .select('*')
-      .eq('athlete_id', athleteId)
-      .order('created_at', { ascending: true });
-    if (error) console.error('Errore caricamento messaggi:', error);
-    setMessages(data || []);
-    setLoading(false);
+    try {
+      const { data, error } = await supabase
+        .from('messages')
+        .select('*')
+        .eq('athlete_id', athleteId)
+        .order('created_at', { ascending: true });
+      if (error) console.error('Errore caricamento messaggi:', error);
+      setMessages(data || []);
+    } catch (err) {
+      console.error('Errore caricamento messaggi:', err);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -1277,15 +1374,20 @@ function AthleteCheckIn({ athleteId, onClose }) {
 
   const load = async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from('check_ins')
-      .select('*')
-      .eq('athlete_id', athleteId)
-      .order('date', { ascending: false })
-      .limit(5);
-    if (error) console.error('Errore caricamento check-in:', error);
-    setHistory(data || []);
-    setLoading(false);
+    try {
+      const { data, error } = await supabase
+        .from('check_ins')
+        .select('*')
+        .eq('athlete_id', athleteId)
+        .order('date', { ascending: false })
+        .limit(5);
+      if (error) console.error('Errore caricamento check-in:', error);
+      setHistory(data || []);
+    } catch (err) {
+      console.error('Errore caricamento check-in:', err);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -1424,11 +1526,15 @@ export default function AthleteView() {
   useEffect(() => {
     if (!athleteId) return;
     const loadUnread = async () => {
-      const { count } = await supabase
-        .from('messages')
-        .select('id', { count: 'exact', head: true })
-        .eq('athlete_id', athleteId).eq('from_role', 'coach').eq('read', false);
-      setUnreadMsgCount(count || 0);
+      try {
+        const { count } = await supabase
+          .from('messages')
+          .select('id', { count: 'exact', head: true })
+          .eq('athlete_id', athleteId).eq('from_role', 'coach').eq('read', false);
+        setUnreadMsgCount(count || 0);
+      } catch (err) {
+        console.error('Errore conteggio messaggi non letti:', err);
+      }
     };
     loadUnread();
     const channel = supabase
@@ -1441,29 +1547,33 @@ export default function AthleteView() {
   useEffect(() => {
     if (!athleteId) return;
     const loadStats = async () => {
-      const now = new Date();
-      const day = (now.getDay() + 6) % 7;
-      const monday = new Date(now);
-      monday.setHours(0, 0, 0, 0);
-      monday.setDate(now.getDate() - day);
-      const mondayStr = monday.toISOString().slice(0, 10);
+      try {
+        const now = new Date();
+        const day = (now.getDay() + 6) % 7;
+        const monday = new Date(now);
+        monday.setHours(0, 0, 0, 0);
+        monday.setDate(now.getDate() - day);
+        const mondayStr = monday.toISOString().slice(0, 10);
 
-      // 3 query indipendenti (tabelle diverse, nessuna dipende dall'esito delle altre): in
-      // parallelo invece che in sequenza per non sommare 3 round-trip di rete all'apertura
-      // della home, che ogni atleta vede al login.
-      const [{ data: sess }, { data: wk }, { data: meas }] = await Promise.all([
-        supabase.from('workout_sessions').select('date').eq('athlete_id', athleteId).gte('date', mondayStr),
-        supabase.from('workouts').select('name, frequency').eq('athlete_id', athleteId).order('created_at', { ascending: false }).limit(1),
-        supabase.from('measurements').select('weight, fat_mass').eq('athlete_id', athleteId).order('date', { ascending: false }).limit(1),
-      ]);
-      setWeekDone((sess || []).length);
-      if (wk && wk[0]) {
-        setWeekTarget(wk[0].frequency || 3);
-        setActiveWorkoutName(wk[0].name);
-      }
-      if (meas && meas[0]) {
-        setLastWeight(meas[0].weight);
-        setLastFat(meas[0].fat_mass);
+        // 3 query indipendenti (tabelle diverse, nessuna dipende dall'esito delle altre): in
+        // parallelo invece che in sequenza per non sommare 3 round-trip di rete all'apertura
+        // della home, che ogni atleta vede al login.
+        const [{ data: sess }, { data: wk }, { data: meas }] = await Promise.all([
+          supabase.from('workout_sessions').select('date').eq('athlete_id', athleteId).gte('date', mondayStr),
+          supabase.from('workouts').select('name, frequency').eq('athlete_id', athleteId).order('created_at', { ascending: false }).limit(1),
+          supabase.from('measurements').select('weight, fat_mass').eq('athlete_id', athleteId).order('date', { ascending: false }).limit(1),
+        ]);
+        setWeekDone((sess || []).length);
+        if (wk && wk[0]) {
+          setWeekTarget(wk[0].frequency || 3);
+          setActiveWorkoutName(wk[0].name);
+        }
+        if (meas && meas[0]) {
+          setLastWeight(meas[0].weight);
+          setLastFat(meas[0].fat_mass);
+        }
+      } catch (err) {
+        console.error('Errore caricamento statistiche home:', err);
       }
     };
     loadStats();
@@ -1486,7 +1596,7 @@ const sections = [
       )}
       {openSection === 'diet' && (
         <Suspense fallback={<div style={{ minHeight: '100vh', background: '#09090b', color: '#a1a1aa', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px' }}>Caricamento...</div>}>
-          <DietTracker userId={session?.user?.id} coachId={profile?.coach_id} onClose={() => setOpenSection(null)} />
+          <DietTracker userId={session?.user?.id} coachId={profile?.coach_id} fase={profile?.fase} onClose={() => setOpenSection(null)} />
         </Suspense>
       )}
       {openSection === 'progress' && (

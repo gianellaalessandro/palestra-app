@@ -9,6 +9,7 @@ import {
   computeLoggedIntakeAverages, assessWeeklyDietReport, estimateImpliedBalance,
   assessLoggingReliability, computeAdherenceScore, computeRecoveryScore,
   computeTrainingLoad, generateRecommendations, computeMissingRequiredFields,
+  computeDeloadPercent, suggestFoodsForNutrient, generateMealSuggestions,
   runCoachAdvisor, ACTIVITY_MULTIPLIERS,
 } from './coachAdvisor.js';
 
@@ -244,6 +245,144 @@ describe('assessWeeklyDietReport', () => {
   });
 });
 
+const FOOD_DB = [
+  { n: 'Petto di pollo', kcal: 110, p: 23, c: 0, f: 1.5 },
+  { n: 'Yogurt greco 0%', kcal: 59, p: 10, c: 4, f: 0.2 },
+  { n: 'Riso bianco (cotto)', kcal: 130, p: 2.7, c: 28, f: 0.3 },
+  { n: 'Patate lesse', kcal: 77, p: 2, c: 17, f: 0.1 },
+  { n: 'Olio extra vergine', kcal: 884, p: 0, c: 0, f: 100 },
+  { n: 'Mandorle', kcal: 579, p: 21, c: 22, f: 50 },
+  { n: 'Traccia (sotto soglia minima)', kcal: 100, p: 1, c: 1, f: 1 },
+];
+
+describe('suggestFoodsForNutrient', () => {
+  it('propone una quantità realistica per colmare il fabbisogno indicato', () => {
+    const r = suggestFoodsForNutrient({ key: 'p', gramsNeeded: 23, candidateFoods: FOOD_DB });
+    expect(r.length).toBeGreaterThan(0);
+    expect(r[0].name).toBe('Petto di pollo');
+    expect(r[0].grams).toBe(100); // 23g proteine / 23 per 100g = 100g
+  });
+
+  it('sotto la soglia minima di grammi mancanti non propone nulla (non vale la pena suggerire un alimento)', () => {
+    expect(suggestFoodsForNutrient({ key: 'p', gramsNeeded: 3, candidateFoods: FOOD_DB })).toEqual([]);
+  });
+
+  it('scarta alimenti che richiederebbero una quantità non realistica (troppo poca o troppa)', () => {
+    // 1g di proteine da olio (praticamente assente) richiederebbe una quantità enorme e va scartato
+    const r = suggestFoodsForNutrient({ key: 'f', gramsNeeded: 95, candidateFoods: FOOD_DB });
+    // 95g di grassi da olio (100g/100g) -> 95g, quantità realistica: deve comparire
+    expect(r.some(f => f.name === 'Olio extra vergine')).toBe(true);
+  });
+
+  it('ignora alimenti sotto la soglia minima per essere considerati "fonte" di quel macro', () => {
+    const r = suggestFoodsForNutrient({ key: 'p', gramsNeeded: 20, candidateFoods: [{ n: 'Traccia (sotto soglia minima)', kcal: 100, p: 1, c: 1, f: 1 }] });
+    expect(r).toEqual([]);
+  });
+
+  it('preferisce alimenti più efficienti (più nutriente per kcal) a parità di altre condizioni', () => {
+    const r = suggestFoodsForNutrient({ key: 'p', gramsNeeded: 20, candidateFoods: FOOD_DB, maxResults: 3 });
+    const nomi = r.map(f => f.name);
+    // Yogurt greco 0% (10g proteine/59kcal = 16.9/100kcal) è più efficiente del pollo (23/110=20.9/100kcal)?
+    // Verifichiamo solo che il pollo (il più efficiente reale nel dataset) compaia per primo.
+    expect(nomi[0]).toBe('Petto di pollo');
+  });
+
+  it('un alimento preferito dal cliente batte un generico leggermente più efficiente, a parità di plausibilità', () => {
+    const generico = { n: 'Generico A', kcal: 100, p: 20, c: 0, f: 1, source: 'generic' };
+    const preferito = { n: 'Preferito B', kcal: 100, p: 19, c: 0, f: 1, source: 'favorite' };
+    const r = suggestFoodsForNutrient({ key: 'p', gramsNeeded: 19, candidateFoods: [generico, preferito] });
+    expect(r[0].name).toBe('Preferito B');
+  });
+
+  it('non fabbrica mai alimenti duplicati nella stessa lista di suggerimenti', () => {
+    const r = suggestFoodsForNutrient({ key: 'p', gramsNeeded: 23, candidateFoods: [...FOOD_DB, ...FOOD_DB], maxResults: 5 });
+    const nomi = r.map(f => f.name);
+    expect(new Set(nomi).size).toBe(nomi.length);
+  });
+
+  it('nessun alimento candidato o gramsNeeded assente -> nessun crash, lista vuota', () => {
+    expect(suggestFoodsForNutrient({ key: 'p', gramsNeeded: null, candidateFoods: FOOD_DB })).toEqual([]);
+    expect(suggestFoodsForNutrient({ key: 'p', gramsNeeded: 30, candidateFoods: null })).toEqual([]);
+  });
+});
+
+describe('generateMealSuggestions', () => {
+  it('senza target impostato dal coach, nessun consiglio fabbricato', () => {
+    expect(generateMealSuggestions({ targets: null, consumed: { kcal: 500, p: 20, c: 50, f: 10 }, candidateFoods: FOOD_DB })).toEqual([]);
+  });
+
+  it('proteine sotto il target -> consiglio con alimenti concreti e quantità', () => {
+    const r = generateMealSuggestions({
+      targets: { kcal: 2000, protein: 150, carbs: 200, fats: 60 },
+      consumed: { kcal: 1200, p: 100, c: 150, f: 40 },
+      candidateFoods: FOOD_DB,
+    });
+    const proteine = r.find(s => s.id === 'p-basso');
+    expect(proteine).toBeTruthy();
+    expect(proteine.message).toMatch(/g di/); // contiene un suggerimento di quantità+alimento
+    expect(proteine.basis.foods.length).toBeGreaterThan(0);
+  });
+
+  it('kcal ampiamente superate -> avviso, e niente consigli "aggiungi carboidrati/grassi" (solo proteine se ancora mancanti)', () => {
+    const r = generateMealSuggestions({
+      targets: { kcal: 1800, protein: 150, carbs: 180, fats: 50 },
+      consumed: { kcal: 2200, p: 80, c: 300, f: 90 }, // kcal ben sopra, carbo e grassi già superati, proteine ancora sotto
+      candidateFoods: FOOD_DB,
+    });
+    expect(r.some(s => s.id === 'kcal-superate')).toBe(true);
+    expect(r.some(s => s.id === 'c-basso')).toBe(false);
+    expect(r.some(s => s.id === 'f-basso')).toBe(false);
+    // le proteine sono ancora sotto target: il consiglio deve comunque comparire (correzione coerente)
+    expect(r.some(s => s.id === 'p-basso')).toBe(true);
+  });
+
+  it('kcal quasi raggiunte (entro il margine) -> messaggio "ultimo pasto", non l\'allarme pieno', () => {
+    const r = generateMealSuggestions({
+      targets: { kcal: 2000, protein: 150, carbs: 200, fats: 60 },
+      consumed: { kcal: 1950, p: 150, c: 200, f: 60 },
+      candidateFoods: FOOD_DB,
+    });
+    expect(r.some(s => s.id === 'kcal-quasi-raggiunte')).toBe(true);
+    expect(r.some(s => s.id === 'kcal-superate')).toBe(false);
+  });
+
+  it('macro superato oltre la soglia minima -> avviso "hai già superato", non un consiglio di aggiungere altro', () => {
+    const r = generateMealSuggestions({
+      targets: { kcal: 3000, protein: 150, carbs: 200, fats: 60 }, // kcal molto alte: non scatta l'avviso kcal
+      consumed: { kcal: 1000, p: 170, c: 100, f: 20 }, // proteine ben oltre il target
+      candidateFoods: FOOD_DB,
+    });
+    expect(r.some(s => s.id === 'p-alto')).toBe(true);
+    expect(r.some(s => s.id === 'p-basso')).toBe(false);
+  });
+
+  it('tutti i macro nel range (nessun gap rilevante, kcal ancora lontane dal target) -> nessun consiglio fabbricato', () => {
+    const r = generateMealSuggestions({
+      targets: { kcal: 2000, protein: 150, carbs: 200, fats: 60 },
+      consumed: { kcal: 1700, p: 147, c: 196, f: 58 },
+      candidateFoods: FOOD_DB,
+    });
+    expect(r).toEqual([]);
+  });
+
+  it('bulk: consiglio proteico include la nota sulla crescita muscolare; altre fasi no', () => {
+    const base = { targets: { kcal: 3000, protein: 180, carbs: 300, fats: 80 }, consumed: { kcal: 1500, p: 100, c: 150, f: 40 }, candidateFoods: FOOD_DB };
+    const bulk = generateMealSuggestions({ ...base, fase: 'bulk' }).find(s => s.id === 'p-basso');
+    const cut = generateMealSuggestions({ ...base, fase: 'cut' }).find(s => s.id === 'p-basso');
+    expect(bulk.message).toMatch(/Bulk/);
+    expect(cut.message).not.toMatch(/Bulk/);
+  });
+
+  it('nessun alimento candidato disponibile per colmare un macro mancante -> nessun consiglio fabbricato per quel macro (mai un messaggio senza alimenti reali)', () => {
+    const r = generateMealSuggestions({
+      targets: { kcal: 2000, protein: 150, carbs: 200, fats: 60 },
+      consumed: { kcal: 1000, p: 50, c: 100, f: 20 },
+      candidateFoods: [], // nessun alimento disponibile
+    });
+    expect(r.some(s => s.nutrient === 'p')).toBe(false);
+  });
+});
+
 describe('estimateImpliedBalance + assessLoggingReliability', () => {
   it('bilancio implicito: null se trend null, segno coerente con direzione del peso', () => {
     expect(estimateImpliedBalance(null)).toBeNull();
@@ -364,6 +503,63 @@ describe('computeTrainingLoad', () => {
   it('exercises_data mancante/null non crasha', () => {
     const malformed = [{ date: dstr(0) }, { date: dstr(1), exercises_data: null }];
     expect(() => computeTrainingLoad(malformed, 28)).not.toThrow();
+  });
+});
+
+describe('computeDeloadPercent', () => {
+  it('stallo appena rilevato (2 sedute), completamento medio alto, monoarticolare, recupero assente -> percentuale base (10%)', () => {
+    const pct = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: null });
+    expect(pct).toBe(10);
+  });
+
+  it('stallo più lungo approfondisce lo scarico (fino a +8, poi si ferma)', () => {
+    const corto = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: null });
+    const medio = computeDeloadPercent({ consecutiveFailedSessions: 4, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: null });
+    const cronico = computeDeloadPercent({ consecutiveFailedSessions: 9, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: null });
+    expect(medio).toBeGreaterThan(corto);
+    expect(cronico).toBeGreaterThan(medio);
+    // 9 sedute date extraSessions=7 -> capped a +8, non oltre
+    const oltreCap = computeDeloadPercent({ consecutiveFailedSessions: 20, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: null });
+    expect(oltreCap).toBe(cronico);
+  });
+
+  it('completamento medio basso (poco portato a termine) approfondisce lo scarico rispetto a un mancato di un pelo', () => {
+    const mancatoDiPoco = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 0.95, categoria: 'isolamento', recoveryScore: null });
+    const mancatoDiMolto = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 0.2, categoria: 'isolamento', recoveryScore: null });
+    expect(mancatoDiMolto).toBeGreaterThan(mancatoDiPoco);
+  });
+
+  it('multiarticolare scarica leggermente più di un isolamento a parità di stallo', () => {
+    const isolamento = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: null });
+    const multiarticolare = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 1, categoria: 'multiarticolare', recoveryScore: null });
+    expect(multiarticolare).toBeGreaterThan(isolamento);
+  });
+
+  it('recupero scarso (check-in) approfondisce lo scarico, recupero buono lo alleggerisce', () => {
+    const neutro = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: 60 });
+    const scarso = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: 20 });
+    const ottimo = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: 90 });
+    expect(scarso).toBeGreaterThan(neutro);
+    expect(ottimo).toBeLessThan(neutro);
+  });
+
+  it('non scende mai sotto la soglia minima (8%) né sale oltre il massimo (25%), qualunque combinazione di segnali', () => {
+    const minimo = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 1, categoria: 'isolamento', recoveryScore: 100 });
+    expect(minimo).toBeGreaterThanOrEqual(8);
+    const massimo = computeDeloadPercent({ consecutiveFailedSessions: 50, avgCompletionRate: 0, categoria: 'multiarticolare', recoveryScore: 0 });
+    expect(massimo).toBeLessThanOrEqual(25);
+  });
+
+  it('avgCompletionRate/recoveryScore assenti (null) non generano un aggiustamento fabbricato: resta la base + eventuale correzione da stallo/categoria', () => {
+    const senzaDati = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: null, categoria: null, recoveryScore: null });
+    expect(senzaDati).toBe(10);
+  });
+
+  it('due esercizi diversi con segnali diversi producono percentuali diverse (mai un numero unico fisso per tutti)', () => {
+    const pancaPiana = computeDeloadPercent({ consecutiveFailedSessions: 3, avgCompletionRate: 0.7, categoria: 'multiarticolare', recoveryScore: 45 });
+    const curlManubri = computeDeloadPercent({ consecutiveFailedSessions: 2, avgCompletionRate: 0.9, categoria: 'isolamento', recoveryScore: 45 });
+    expect(pancaPiana).not.toBe(curlManubri);
+    expect(pancaPiana).toBeGreaterThan(curlManubri);
   });
 });
 

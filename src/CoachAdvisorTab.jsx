@@ -158,7 +158,7 @@ export default function CoachAdvisorTab({ client, measurements, workouts, sessio
         )}
         {result.calorieTarget != null && (
           <div className="text-xs text-zinc-400 mt-1">
-            Target calorico consigliato: <span className="text-white font-bold">{result.calorieTarget} kcal</span> per l'obiettivo {FASE_OPTIONS.find(f => f.id === client.fase)?.label || client.fase}
+            Target calorico consigliato: <span className="text-white font-bold">{result.calorieTarget} kcal</span> per l'obiettivo {FASE_OPTIONS.find(f => f.id === (client.fase || 'bulk'))?.label || 'Bulk'}
           </div>
         )}
         {result.loggingReliability === 'probabile_sottostima' && (

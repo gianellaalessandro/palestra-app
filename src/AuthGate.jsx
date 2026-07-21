@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { supabase } from './supabase.js';
 
 const AthleteView = lazy(() => import('./AthleteView.jsx'));
@@ -52,12 +52,23 @@ export default function AuthGate({ children }) {
     window.addEventListener('apri-impostazioni', apri);
     return () => window.removeEventListener('apri-impostazioni', apri);
   }, []);
+  // Traccia l'ultimo userId richiesto: se due chiamate a loadProfile si sovrappongono (logout e
+  // login come utente diverso nello stesso browser, evento duplicato SIGNED_IN/INITIAL_SESSION) e
+  // rispondono in ordine invertito, senza questo controllo il profilo dell'utente sbagliato
+  // potrebbe sovrascrivere quello corretto nello stato.
+  const latestProfileRequestRef = useRef(null);
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       if (isRecoverySession(session)) setRecuperoPassword(true);
       if (session) loadProfile(session.user.id);
       else setLoading(false);
+    }).catch((e) => {
+      // Senza questo, una sessione persistita corrotta o un errore interno del SDK lascerebbero
+      // l'app bloccata per sempre sulla schermata "Caricamento..." senza alcun modo di uscirne.
+      console.error('Errore inizializzazione sessione:', e);
+      setLoading(false);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
@@ -65,6 +76,10 @@ export default function AuthGate({ children }) {
       setSession(session);
       if (session) loadProfile(session.user.id);
       else {
+        // Invalida anche eventuali richieste di profilo già in volo: senza, una risposta lenta
+        // per l'utente appena disconnesso potrebbe ripopolare "profile" con i suoi dati dopo il
+        // logout (il guard in loadProfile confronta contro questo ref, che va aggiornato anche qui).
+        latestProfileRequestRef.current = null;
         setProfile(null);
         setLoading(false);
       }
@@ -74,24 +89,35 @@ export default function AuthGate({ children }) {
   }, []);
 
   const loadProfile = async (userId) => {
+    latestProfileRequestRef.current = userId;
     try {
       const { data } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', userId)
         .maybeSingle();
+      if (latestProfileRequestRef.current !== userId) return;
       setProfile(data || { id: userId, name: 'Utente', role: 'athlete' });
     } catch (e) {
+      console.error('Errore caricamento profilo:', e);
+      if (latestProfileRequestRef.current !== userId) return;
       setProfile({ id: userId, name: 'Utente', role: 'athlete' });
     }
-    setLoading(false);
+    if (latestProfileRequestRef.current === userId) setLoading(false);
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
-    // La cache locale del coach (src/App.jsx, STORAGE_KEY) non è legata all'utente: se un altro
-    // coach accede da questo stesso browser vedrebbe per un istante i clienti del coach precedente.
-    localStorage.removeItem('gymtrainer-data-v1');
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) console.error('Errore durante il logout:', error);
+    } catch (e) {
+      console.error('Errore durante il logout:', e);
+    } finally {
+      // La cache locale del coach (src/App.jsx, STORAGE_KEY) non è legata all'utente: se un altro
+      // coach accede da questo stesso browser vedrebbe per un istante i clienti del coach precedente.
+      // Va rimossa comunque, anche se la chiamata remota fallisce (es. offline).
+      localStorage.removeItem('gymtrainer-data-v1');
+    }
   };
 
   if (loading) {
@@ -227,6 +253,10 @@ function SettingsPanel({ onClose, userId }) {
   };
 
   const copyToClipboard = (code) => {
+    if (!navigator.clipboard?.writeText) {
+      setMsg({ type: 'error', text: 'Impossibile copiare automaticamente. Codice: ' + code });
+      return;
+    }
     navigator.clipboard.writeText(code).then(
       () => { setMsg({ type: 'success', text: 'Codice copiato: ' + code }); setTimeout(() => setMsg(null), 2000); },
       () => { setMsg({ type: 'error', text: 'Impossibile copiare automaticamente. Codice: ' + code }); }
@@ -382,6 +412,11 @@ function AuthScreen() {
         setLoading(false);
         return;
       }
+      // Non chiudere qui il loading: il redirect nell'app avviene tramite AuthGate che osserva il
+      // cambio di sessione. È comunque una rete di sicurezza esplicita (non solo l'unmount di
+      // questo componente) così il pulsante non resta bloccato su "Attendere..." se quel redirect
+      // dovesse tardare per qualsiasi motivo.
+      setLoading(false);
     } catch (e) {
       setError('Errore di connessione: ' + e.message);
       setLoading(false);
@@ -620,7 +655,12 @@ function ImpostaNuovaPassword({ onCompletato }) {
   // Se il link di recupero è scaduto o già usato, updateUser fallisce sempre: senza questa via
   // di uscita l'unico modo per lasciare questa schermata sarebbe un reload della pagina.
   const handleAnnulla = async () => {
-    await supabase.auth.signOut();
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) console.error('Errore uscita da recupero password:', error);
+    } catch (e) {
+      console.error('Errore uscita da recupero password:', e);
+    }
   };
 
   const inputStyle = {

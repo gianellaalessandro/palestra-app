@@ -1,4 +1,4 @@
-import React, { useState, useCallback, memo } from 'react';
+import React, { useState, useCallback, useRef, useEffect, memo } from 'react';
 import {
   Plus, X, Trash2, Copy, Clipboard, GripVertical, ChevronUp, ChevronDown,
   Save, Search, Dumbbell, Clock, Timer, Repeat, Layers, Play, TrendingDown,
@@ -184,7 +184,7 @@ class BuilderErrorBoundary extends React.Component {
         <div className="p-6 text-center">
           <AlertCircle className="w-10 h-10 text-red-500 mx-auto mb-3" />
           <div className="text-white font-bold mb-1">Si è verificato un errore nel costruttore</div>
-          <div className="text-zinc-400 text-sm mb-4">I tuoi dati non sono stati persi. Torna indietro e riprova; se il problema persiste, esci e rientra nella scheda.</div>
+          <div className="text-zinc-400 text-sm mb-4">La scheda già salvata non è stata persa, ma le modifiche fatte da quando l'hai aperta andranno rifatte. Torna indietro e riprova; se il problema persiste, esci e rientra nella scheda.</div>
           <button onClick={this.props.onRecover} className="px-4 py-2 rounded-xl bg-red-500 text-white font-bold text-sm">Torna alla scheda</button>
         </div>
       );
@@ -554,16 +554,43 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
   const [description, setDescription] = useState(workout?.description || '');
   const [frequency, setFrequency] = useState(workout?.frequency || 3);
   const [validityDays, setValidityDays] = useState(workout?.validityDays || 45);
-  const [blocks, setBlocks] = useState(() => {
-    const normalized = normalizeToBlocks(workout?.exercises || []);
-    return normalized.length > 0 ? normalized : [];
-  });
+  const [blocks, setBlocks] = useState(() => normalizeToBlocks(workout?.exercises || []));
   const [modePickerOpen, setModePickerOpen] = useState(false);
   const [pickerTarget, setPickerTarget] = useState(null); // { blockIndex, exIndex }
   const [clipboard, setClipboard] = useState(null);
   const [errors, setErrors] = useState([]);
+  // Il ref blocca sincronamente il doppio tap su "Salva" (uno state aggiornato in modo asincrono
+  // non basta a fermare un secondo tap arrivato prima del re-render, ed è quello che creerebbe due
+  // upsert distinti/una scheda duplicata); lo state pilota il feedback visivo (pulsante
+  // disabilitato + etichetta), altrimenti il secondo tap sembra "non fare nulla".
+  const submittingRef = useRef(false);
+  const submittingTemplateRef = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+
+  // Protezione da chiusura/refresh accidentale della scheda: come in WorkoutSession
+  // (AthleteView.jsx), senza questo un refresh o un cambio app durante la costruzione perderebbe
+  // in silenzio le modifiche non salvate. "blocks.length > 0" da solo sarebbe sbagliato in
+  // entrambe le direzioni: una scheda ESISTENTE parte già con blocks.length > 0 (avviserebbe anche
+  // aprendo e chiudendo senza aver toccato nulla), mentre una scheda NUOVA con nome/descrizione già
+  // scritti ma zero blocchi non darebbe alcun avviso perdendo comunque quei dati. Confrontiamo
+  // invece lo stato attuale con l'istantanea catturata al primo render.
+  const initialSnapshotRef = useRef(null);
+  if (initialSnapshotRef.current === null) {
+    initialSnapshotRef.current = JSON.stringify({ name, description, frequency, validityDays, blocks });
+  }
+  const isDirty = JSON.stringify({ name, description, frequency, validityDays, blocks }) !== initialSnapshotRef.current;
+  const dirtyRef = useRef(isDirty);
+  useEffect(() => { dirtyRef.current = isDirty; });
+  useEffect(() => {
+    const handleBeforeUnload = (e) => {
+      if (dirtyRef.current) { e.preventDefault(); e.returnValue = ''; }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
 
   const updateBlockAt = useCallback((i, next) => {
     setBlocks(bs => bs.map((b, j) => j === i ? next : b));
@@ -638,29 +665,42 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
   };
 
   const submit = () => {
+    if (submittingRef.current) return;
     try {
       const cleaned = cleanBlocks(blocks);
       const validationErrors = validateWorkout(name, cleaned);
       if (validationErrors.length > 0) { setErrors(validationErrors); return; }
       setErrors([]);
+      submittingRef.current = true;
+      setIsSaving(true);
       onSave(buildPayload());
     } catch (err) {
+      submittingRef.current = false;
+      setIsSaving(false);
       console.error('Errore salvataggio scheda:', err);
       setErrors(['Errore imprevisto durante il salvataggio. Riprova.']);
     }
   };
 
-  const submitAsTemplate = () => {
+  const submitAsTemplate = async () => {
+    if (submittingTemplateRef.current) return;
     try {
       if (!name.trim()) { setErrors(['Il nome scheda è obbligatorio per salvare un modello.']); return; }
       const cleaned = cleanBlocks(blocks);
       const validationErrors = validateWorkout(name, cleaned);
       if (validationErrors.length > 0) { setErrors(validationErrors); return; }
       setErrors([]);
-      onSaveAsTemplate({ name, description, validityDays, exercises: cleaned });
+      submittingTemplateRef.current = true;
+      setIsSavingTemplate(true);
+      // Questa vista non cambia dopo il salvataggio (a differenza di "Salva scheda"): il guard va
+      // rilasciato esplicitamente a fine chiamata, non lasciato al possibile smontaggio del componente.
+      await onSaveAsTemplate({ name, description, validityDays, exercises: cleaned });
     } catch (err) {
       console.error('Errore salvataggio modello:', err);
       setErrors(['Errore imprevisto durante il salvataggio del modello. Riprova.']);
+    } finally {
+      submittingTemplateRef.current = false;
+      setIsSavingTemplate(false);
     }
   };
 
@@ -707,10 +747,10 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
           <Dumbbell className="w-3 h-3" /> Blocchi allenamento
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={onOpenTemplates} className="text-[10px] uppercase tracking-wider text-amber-400 font-bold flex items-center gap-1 hover:text-amber-300">
+          <button type="button" onClick={() => { if (!isDirty || window.confirm('Aprire i modelli uscirà dal costruttore: le modifiche non salvate a questa scheda andranno perse. Continuare?')) onOpenTemplates(); }} className="text-[10px] uppercase tracking-wider text-amber-400 font-bold flex items-center gap-1 hover:text-amber-300">
             <Layers className="w-3 h-3" /> Modelli
           </button>
-          <button type="button" onClick={onOpenLibrary} className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold flex items-center gap-1 hover:text-red-500">
+          <button type="button" onClick={() => { if (!isDirty || window.confirm('Aprire la libreria uscirà dal costruttore: le modifiche non salvate a questa scheda andranno perse. Continuare?')) onOpenLibrary(); }} className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold flex items-center gap-1 hover:text-red-500">
             <Settings className="w-3 h-3" /> Libreria
           </button>
         </div>
@@ -751,12 +791,12 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
 
       <div className="fixed bottom-0 left-0 right-0 z-20 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800 px-4 py-3">
         <div className="max-w-3xl mx-auto flex gap-2">
-          <button type="button" onClick={onCancel} className="flex-1 py-3 rounded-xl border border-zinc-800 text-zinc-300 font-semibold">Annulla</button>
-          <button type="button" onClick={submitAsTemplate} className="px-3 py-3 rounded-xl border border-amber-500/50 text-amber-400 font-bold flex items-center justify-center gap-1 text-xs">
-            <Layers className="w-3.5 h-3.5" /> Modello
+          <button type="button" onClick={() => { if (!isDirty || window.confirm('Uscire senza salvare? Le modifiche a questa scheda andranno perse.')) onCancel(); }} className="flex-1 py-3 rounded-xl border border-zinc-800 text-zinc-300 font-semibold">Annulla</button>
+          <button type="button" onClick={submitAsTemplate} disabled={isSavingTemplate} className="px-3 py-3 rounded-xl border border-amber-500/50 text-amber-400 font-bold flex items-center justify-center gap-1 text-xs disabled:opacity-50">
+            <Layers className="w-3.5 h-3.5" /> {isSavingTemplate ? 'Salvataggio...' : 'Modello'}
           </button>
-          <button type="button" onClick={submit} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/30">
-            <Save className="w-4 h-4" /> Salva scheda
+          <button type="button" onClick={submit} disabled={isSaving} className="flex-[2] py-3 rounded-xl bg-red-500 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-red-500/30 disabled:opacity-50">
+            <Save className="w-4 h-4" /> {isSaving ? 'Salvataggio...' : 'Salva scheda'}
           </button>
         </div>
       </div>

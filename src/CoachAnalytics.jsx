@@ -24,6 +24,14 @@ function sessionVolume(session) {
 function computeStreak(dates) {
   if (!dates || dates.length === 0) return 0;
   const weeksSorted = Array.from(new Set(dates.map(weekKey))).sort().reverse();
+  // Senza questo controllo, uno streak di settimane consecutive terminato mesi fa (cliente ormai
+  // inattivo) risultava comunque "in corso": bastava non aver più allenato la settimana corrente
+  // o quella precedente per considerarlo interrotto, non più "attivo".
+  const thisWeek = weekKey(new Date());
+  const lastWeekDate = new Date(thisWeek);
+  lastWeekDate.setUTCDate(lastWeekDate.getUTCDate() - 7);
+  const lastWeek = lastWeekDate.toISOString().slice(0, 10);
+  if (weeksSorted[0] !== thisWeek && weeksSorted[0] !== lastWeek) return 0;
   let streak = 1;
   let cur = new Date(weeksSorted[0]);
   for (let i = 1; i < weeksSorted.length; i++) {

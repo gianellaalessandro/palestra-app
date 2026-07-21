@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from './supabase.js';
-import { computeLoggedIntakeAverages, assessWeeklyDietReport } from './coachAdvisor.js';
+import { computeLoggedIntakeAverages, assessWeeklyDietReport, generateMealSuggestions } from './coachAdvisor.js';
 
 // Decodifica barcode lato JS (funziona su tutti i browser, incluso Safari/iOS dove l'API
 // nativa BarcodeDetector non esiste) invece di affidarsi solo a window.BarcodeDetector.
@@ -655,11 +655,16 @@ function mapOFFProduct(pr) {
 // Mappa una riga della tabella condivisa "products" (cache locale di prodotti già trovati su
 // Open Food Facts o inseriti a mano da un utente) nello stesso formato usato ovunque nell'app.
 function mapCatalogRow(row) {
+  // Come mapOFFProduct: senza un kcal valido, Number(undefined) darebbe NaN (o Number(null) uno 0
+  // silenzioso) che si propagherebbe nei totali del diario mostrando "NaN kcal" o una sottostima
+  // silenziosa — meglio scartare la riga (dato di cache corrotto/legacy) che mostrarla sbagliata.
+  const kcal = Number(row.kcal);
+  if (!row.name || !Number.isFinite(kcal)) return null;
   return {
     n: row.name,
     brand: row.brand || undefined,
     code: row.barcode,
-    kcal: Number(row.kcal),
+    kcal,
     p: Number(row.protein) || 0,
     c: Number(row.carbs) || 0,
     f: Number(row.fat) || 0,
@@ -797,6 +802,12 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
   const continuousModeRef = useRef(false);
   const lastCodeRef = useRef({ code: null, time: 0 });
   useEffect(() => { continuousModeRef.current = continuousMode; }, [continuousMode]);
+  // Distinto dal "cancelled" locale dell'effetto di avvio fotocamera: questo resta valido per
+  // tutta la vita del modale e viene controllato anche dopo un lookup di rete già in volo, così
+  // un risultato arrivato in ritardo (rete lenta) non ripopola il form/la coda dopo che l'utente
+  // ha già chiuso lo scanner.
+  const closedRef = useRef(false);
+  const handleClose = () => { closedRef.current = true; stopCamera(); onClose(); };
 
   // Codice non trovato né in cache né su Open Food Facts: l'utente può crearlo a mano, così
   // resta in catalogo per la prossima scansione (da chiunque) dello stesso barcode.
@@ -808,6 +819,12 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
 
   useEffect(() => {
     let cancelled = false;
+    // React.StrictMode (main.jsx) in sviluppo monta, smonta e rimonta ogni effect una volta per
+    // verificarne la pulizia: il cleanup qui sotto mette closedRef a true, ma senza resettarlo a
+    // false al (ri)avvio dell'effect, il "rimontaggio" simulato lo lascerebbe bloccato a true per
+    // sempre — ogni scansione da quel momento in poi verrebbe scartata in silenzio (vedi i
+    // controlli su closedRef in lookupBarcode/lookupBarcodeContinuous più sotto).
+    closedRef.current = false;
 
     const start = async () => {
       try {
@@ -847,6 +864,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
     start();
     return () => {
       cancelled = true;
+      closedRef.current = true;
       stopCamera();
     };
   }, []);
@@ -860,6 +878,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
     setStatus('loading');
     try {
       const mapped = await fetchProductByBarcode(barcode);
+      if (closedRef.current) return;
       if (mapped) {
         onResult(mapped);
         onClose();
@@ -869,6 +888,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
         setShowManual(true);
       }
     } catch {
+      if (closedRef.current) return;
       setNotFoundBarcode(barcode);
       setStatus('notfound');
       setShowManual(true);
@@ -878,18 +898,23 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
   // Variante per la scansione continua: non ferma la fotocamera né chiude il modale, aggiunge
   // il prodotto trovato a una coda e mostra una piccola conferma prima di riprendere a scansionare.
   const lookupBarcodeContinuous = async (barcode) => {
+    // onContinuousAdd va sempre chiamato, anche se lo scanner è già stato chiuso ("Fine
+    // scansione") mentre questa ricerca era ancora in corso: l'utente ha già scansionato quel
+    // prodotto prima di chiudere, e scartarlo in silenzio perderebbe una scansione già acquisita.
+    // closedRef qui va usato solo per evitare di aggiornare lo stato locale (toast) di un modale
+    // che non è più visibile, non per scartare il risultato stesso.
     try {
       const mapped = await fetchProductByBarcode(barcode);
       if (mapped) {
         onContinuousAdd(mapped);
-        setToast({ ok: true, text: mapped.n });
-      } else {
+        if (!closedRef.current) setToast({ ok: true, text: mapped.n });
+      } else if (!closedRef.current) {
         setToast({ ok: false, text: 'Prodotto non trovato' });
       }
     } catch {
-      setToast({ ok: false, text: 'Errore di connessione' });
+      if (!closedRef.current) setToast({ ok: false, text: 'Errore di connessione' });
     }
-    setTimeout(() => setToast(null), 2000);
+    if (!closedRef.current) setTimeout(() => setToast(null), 2000);
   };
 
   const handleManualLookup = async () => {
@@ -903,7 +928,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
   // barcode scansionato. Resta nel catalogo condiviso per la prossima scansione, da chiunque.
   const createProduct = async () => {
     const kcal = parseFloat(newProduct.kcal);
-    if (!newProduct.name.trim() || !(kcal > 0) || !notFoundBarcode) return;
+    if (!newProduct.name.trim() || !(kcal > 0) || !notFoundBarcode || creatingProduct) return;
     setCreatingProduct(true);
     setCreateError('');
     const mapped = {
@@ -924,6 +949,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
       contributed_by: userId,
     });
     setCreatingProduct(false);
+    if (closedRef.current) return;
     if (error) {
       setCreateError(error.code === '23505' ? 'Questo prodotto è stato appena aggiunto da un altro utente: riprova la scansione.' : 'Errore durante il salvataggio, riprova.');
       return;
@@ -956,7 +982,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 20000, display: 'flex', flexDirection: 'column', fontFamily: 'Manrope, sans-serif' }}>
       <div style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: '12px', background: 'rgba(0,0,0,0.8)', borderBottom: '1px solid #27272a', flexShrink: 0 }}>
-        <button onClick={() => { stopCamera(); onClose(); }} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '20px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
+        <button onClick={handleClose} style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '20px', cursor: 'pointer', flexShrink: 0 }}>‹</button>
         <div style={{ flex: 1 }}>
           <div style={{ color: 'white', fontWeight: 'bold', fontSize: '15px' }}>📷 Scansiona barcode</div>
           <div style={{ color: '#a1a1aa', fontSize: '11px' }}>{continuousMode ? 'Scansione continua: scansiona più prodotti di fila' : 'Inquadra il codice del prodotto'}</div>
@@ -976,7 +1002,7 @@ function ScannerModal({ onResult, onClose, onContinuousAdd, userId }) {
           </div>
         )}
         {continuousMode && status === 'scanning' && (
-          <button onClick={() => { stopCamera(); onClose(); }} style={{ position: 'absolute', bottom: '20px', left: '50%', transform: 'translateX(-50%)', padding: '12px 28px', background: '#ef4444', border: 'none', borderRadius: '999px', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: 'pointer', zIndex: 5 }}>
+          <button onClick={handleClose} style={{ position: 'absolute', bottom: '20px', left: '50%', transform: 'translateX(-50%)', padding: '12px 28px', background: '#ef4444', border: 'none', borderRadius: '999px', color: 'white', fontWeight: 'bold', fontSize: '14px', cursor: 'pointer', zIndex: 5 }}>
             Fine scansione
           </button>
         )}
@@ -1204,7 +1230,7 @@ function FoodRow({ food, onSelect, onToggleFavorite, isFavorite, useCount }) {
   );
 }
 
-export default function DietTracker({ userId, coachId, onClose }) {
+export default function DietTracker({ userId, coachId, onClose, fase }) {
   const [entries, setEntries] = useState([]);
   const [query, setQuery] = useState('');
   // Specchia sempre l'ultimo valore di query: serve a loadMoreOnline (innescata manualmente, non
@@ -1337,7 +1363,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
     .subscribe();
 
   return () => { supabase.removeChannel(channel); };
-}, [date]);
+}, [date, userId]);
 
   const loadEntries = async () => {
     setLoading(true);
@@ -1350,6 +1376,22 @@ export default function DietTracker({ userId, coachId, onClose }) {
     kcal: a.kcal + Number(e.kcal || 0), p: a.p + Number(e.protein || 0), c: a.c + Number(e.carbs || 0), f: a.f + Number(e.fat || 0),
     sugars: a.sugars + Number(e.sugars || 0), sat: a.sat + Number(e.saturated_fat || 0), fiber: a.fiber + Number(e.fiber || 0), salt: a.salt + Number(e.salt || 0),
   }), { kcal: 0, p: 0, c: 0, f: 0, sugars: 0, sat: 0, fiber: 0, salt: 0 }), [entries]);
+
+  // Alimenti candidati per i suggerimenti del Coach AI: preferiti e libreria del coach hanno la
+  // precedenza (sono già noti/usati dal cliente), poi il database generico. Solo dati già
+  // presenti in app, nessuna chiamata esterna aggiuntiva.
+  const mealSuggestionFoods = useMemo(() => [
+    ...favorites.map(f => ({ ...f, source: 'favorite' })),
+    ...coachFoods.map(f => ({ ...f, source: 'coach' })),
+    ...FOODS.map(f => ({ ...f, source: 'generic' })),
+  ], [favorites, coachFoods]);
+
+  // "date" in questo componente è sempre oggi (nessuna navigazione tra giorni qui, a differenza
+  // della vista del coach): i suggerimenti in tempo reale hanno senso solo per la giornata in corso.
+  const mealSuggestions = useMemo(
+    () => generateMealSuggestions({ targets, consumed: totals, candidateFoods: mealSuggestionFoods, fase }),
+    [targets, totals, mealSuggestionFoods, fase]
+  );
 
   const favoriteKeys = useMemo(() => new Set(favorites.map(f => f.favKey)), [favorites]);
 
@@ -1440,7 +1482,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
             fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=${OFF_PAGE_SIZE}&page=1&lc=it&fields=${OFF_FIELDS}`).then(r => r.json()),
           ]);
           if (cancelled) return;
-          setCatalogResults((catalogRows || []).map(mapCatalogRow));
+          setCatalogResults((catalogRows || []).map(mapCatalogRow).filter(Boolean));
           const products = (offResult.products || []).map(mapOFFProduct).filter(Boolean);
           setOnlineResults(products);
           setHasMoreOnline((offResult.count || 0) > OFF_PAGE_SIZE);
@@ -1555,6 +1597,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
   const removeScanQueueItem = (key) => setScanQueue(q => q.filter(item => item.key !== key));
 
   const addAllScanQueue = async () => {
+    if (saving) return;
     const rows = scanQueue.map(({ food, grams: g }) => {
       const gv = parseFloat(g) || 100;
       const r = gv / 100;
@@ -1591,7 +1634,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
   };
 
   const copyPreviousMeal = async () => {
-    if (!previousMealDate) return;
+    if (!previousMealDate || saving) return;
     setSaving(true);
     try {
       const { data: prevEntries, error: fetchError } = await supabase.from('food_log').select('*').eq('user_id', userId).eq('log_date', previousMealDate);
@@ -1609,7 +1652,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
   };
 
   const addEntry = async () => {
-    if (!selected || !preview) return;
+    if (!selected || !preview || saving) return;
     setSaving(true);
     await supabase.from('food_log').insert({
       user_id: userId, log_date: date, food_name: selected.n + (grams ? ' (' + grams + 'g)' : ''),
@@ -1623,7 +1666,7 @@ export default function DietTracker({ userId, coachId, onClose }) {
 
   const addCustom = async () => {
     const k = parseFloat(custom.kcal) || 0;
-    if (!custom.name.trim() || k <= 0) return;
+    if (!custom.name.trim() || k <= 0 || saving) return;
     setSaving(true);
     await supabase.from('food_log').insert({
       user_id: userId, log_date: date, food_name: custom.name.trim(), grams: 0, kcal: k,
@@ -1696,6 +1739,27 @@ export default function DietTracker({ userId, coachId, onClose }) {
             <span>Sale {Math.round(totals.salt * 10) / 10}g</span>
           </div>
         </div>
+
+        {mealSuggestions.length > 0 && (
+          <div style={{ marginBottom: '20px' }}>
+            <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', marginBottom: '10px', fontWeight: 'bold' }}>🤖 Coach AI · Per oggi</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {mealSuggestions.map(s => {
+                const stile = s.severity === 'warning'
+                  ? { bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.35)', text: '#fbbf24' }
+                  : s.severity === 'action'
+                  ? { bg: 'rgba(34,197,94,0.12)', border: 'rgba(34,197,94,0.3)', text: '#4ade80' }
+                  : { bg: 'rgba(59,130,246,0.12)', border: 'rgba(59,130,246,0.3)', text: '#60a5fa' };
+                return (
+                  <div key={s.id} style={{ background: stile.bg, border: `1px solid ${stile.border}`, borderRadius: '10px', padding: '12px 14px' }}>
+                    <div style={{ fontSize: '13px', color: stile.text, lineHeight: 1.4 }}>{s.message}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: '9px', color: '#52525b', marginTop: '6px' }}>Suggerimenti calcolati sui tuoi obiettivi e su quanto hai già mangiato oggi: non sostituiscono il piano del coach.</div>
+          </div>
+        )}
 
         {!showCustom && (
           <div style={{ marginBottom: '20px' }}>

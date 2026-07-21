@@ -30,6 +30,25 @@ export default function CoachAthleteDiet({ athleteId, athleteName, onClose }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+  // Contatore di generazione invece di un semplice booleano "cancelled": un booleano protegge
+  // solo dalle risposte in arrivo DOPO lo smontaggio dell'effetto (cambio giorno), ma non da due
+  // ricariche innescate in rapida successione dallo STESSO effetto (es. due eventi realtime
+  // ravvicinati) la cui risposta di rete arriva in ordine invertito.
+  let generation = 0;
+  const load = async () => {
+    const myGeneration = ++generation;
+    setLoading(true);
+    const { data, error } = await supabase
+      .from('food_log')
+      .select('*')
+      .eq('user_id', athleteId)
+      .eq('log_date', date)
+      .order('created_at', { ascending: true });
+    if (myGeneration !== generation) return;
+    if (error) console.error('Errore caricamento diario alimentare:', error);
+    setEntries(data || []);
+    setLoading(false);
+  };
   load();
 
   const channel = supabase
@@ -42,26 +61,14 @@ export default function CoachAthleteDiet({ athleteId, athleteName, onClose }) {
     }, () => load())
     .subscribe();
 
-  return () => { supabase.removeChannel(channel); };
-}, [date]);
-
-  const load = async () => {
-    setLoading(true);
-    const { data } = await supabase
-      .from('food_log')
-      .select('*')
-      .eq('user_id', athleteId)
-      .eq('log_date', date)
-      .order('created_at', { ascending: true });
-    setEntries(data || []);
-    setLoading(false);
-  };
+  return () => { generation = -1; supabase.removeChannel(channel); };
+}, [date, athleteId]);
 
   const totals = useMemo(() => entries.reduce((a, e) => ({
-    kcal: a.kcal + Number(e.kcal),
-    p: a.p + Number(e.protein),
-    c: a.c + Number(e.carbs),
-    f: a.f + Number(e.fat),
+    kcal: a.kcal + (Number(e.kcal) || 0),
+    p: a.p + (Number(e.protein) || 0),
+    c: a.c + (Number(e.carbs) || 0),
+    f: a.f + (Number(e.fat) || 0),
     sugars: a.sugars + Number(e.sugars || 0),
     fiber: a.fiber + Number(e.fiber || 0),
   }), { kcal: 0, p: 0, c: 0, f: 0, sugars: 0, fiber: 0 }), [entries]);
