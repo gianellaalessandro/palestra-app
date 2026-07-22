@@ -976,4 +976,74 @@ describe('computeSupplementAdvice', () => {
       expect(supplementGoalLabel('boh')).toBe('boh');
     });
   });
+
+  describe('nuove sostanze riconosciute', () => {
+    it('beta-alanina: dose nel range -> positivo, sempre la nota su parestesia', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Beta-alanina', dosage: '5g' }] });
+      expect(r.positives.some(m => m.id === 'betaAlanina-dose-ok')).toBe(true);
+      expect(r.tips.some(m => m.id === 'betaAlanina-parestesia')).toBe(true);
+    });
+    it('beta-alanina: dose alta (>8g) -> attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Beta alanina', dosage: '10g' }] });
+      expect(r.cautions.some(m => m.id === 'betaAlanina-dose-alta')).toBe(true);
+    });
+    it('glutammina: dose bassa (<3g) -> consiglio, non attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Glutammina', dosage: '2g' }] });
+      expect(r.tips.some(m => m.id === 'glutammina-dose-bassa')).toBe(true);
+      expect(r.cautions.length).toBe(0);
+    });
+    it('glutammina: dose molto alta (>20g) -> attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'L-Glutammina', dosage: '25g' }] });
+      expect(r.cautions.some(m => m.id === 'glutammina-dose-alta')).toBe(true);
+    });
+    it('ZMA: assunto la mattina -> suggerisce la sera', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'ZMA', timing: 'mattina' }] });
+      expect(r.improvements.some(m => m.id === 'zma-timing')).toBe(true);
+    });
+    it('ZMA: assunto la sera -> nessun avviso di timing', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Zinco magnesio', timing: 'sera' }] });
+      expect(r.improvements.some(m => m.id === 'zma-timing')).toBe(false);
+    });
+    it('multivitaminico: sempre riconosciuto con un consiglio informativo', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Multivitaminico' }] });
+      expect(r.unrecognized.length).toBe(0);
+      expect(r.tips.some(m => m.id === 'multivitaminico-ruolo')).toBe(true);
+    });
+    it('collagene: dose nel range (10-15g) -> positivo', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Collagene idrolizzato', dosage: '12g' }] });
+      expect(r.positives.some(m => m.id === 'collagene-dose-ok')).toBe(true);
+    });
+    it('citrullina: dose bassa (<3g) -> miglioramento, timing non pre-workout -> consiglio', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Citrullina malato', dosage: '2g', timing: 'mattina' }] });
+      expect(r.improvements.some(m => m.id === 'citrullina-dose-bassa')).toBe(true);
+      expect(r.tips.some(m => m.id === 'citrullina-timing')).toBe(true);
+    });
+    it('citrullina: timing pre-workout -> nessun consiglio di timing', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Citrullina', dosage: '7g', timing: 'pre workout' }] });
+      expect(r.tips.some(m => m.id === 'citrullina-timing')).toBe(false);
+    });
+    it('melatonina: assunta la mattina -> attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Melatonina', timing: 'mattina', dosage: '2mg' }] });
+      expect(r.cautions.some(m => m.id === 'melatonina-timing-mattina')).toBe(true);
+    });
+    it('melatonina: dose alta (>10mg) -> attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Melatonina', dosage: '15mg' }] });
+      expect(r.cautions.some(m => m.id === 'melatonina-dose-alta')).toBe(true);
+    });
+    it('taurina: dose nel range (1000-3000mg) -> positivo', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Taurina', dosage: '2000mg' }] });
+      expect(r.positives.some(m => m.id === 'taurina-dose-ok')).toBe(true);
+    });
+    it('tutte le nuove sostanze sono riconosciute (nessuna finisce in unrecognized)', () => {
+      const r = computeSupplementAdvice({
+        age: 30, gender: 'M', weightKg: 80,
+        supplements: [
+          { name: 'Beta-alanina' }, { name: 'Glutammina' }, { name: 'ZMA' },
+          { name: 'Multivitaminico' }, { name: 'Collagene' }, { name: 'Citrullina' },
+          { name: 'Melatonina' }, { name: 'Taurina' },
+        ],
+      });
+      expect(r.unrecognized.length).toBe(0);
+    });
+  });
 });

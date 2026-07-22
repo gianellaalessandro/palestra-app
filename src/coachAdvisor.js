@@ -550,6 +550,14 @@ const SUPPLEMENT_ALIASES = {
   magnesio: ['magnesio', 'magnesium'],
   elettroliti: ['elettroliti', 'sali minerali', 'electrolyte'],
   caffeina: ['caffeina', 'caffeine', 'pre workout', 'pre-workout', 'preworkout'],
+  betaAlanina: ['beta alanina', 'beta-alanina', 'beta alanine', 'betalanina'],
+  glutammina: ['glutammina', 'glutamine', 'l-glutammina', 'l-glutamine'],
+  zma: ['zma', 'zinco magnesio', 'zinc magnesium'],
+  multivitaminico: ['multivitaminico', 'multivitamin', 'multi vitaminico'],
+  collagene: ['collagene', 'collagen'],
+  citrullina: ['citrullina', 'citrulline'],
+  melatonina: ['melatonina', 'melatonin'],
+  taurina: ['taurina', 'taurine'],
 };
 
 // Unica fonte di verità per gli obiettivi selezionabili nel form "🧪 Integrazione" (usata sia dal
@@ -570,6 +578,9 @@ const SUPPLEMENT_DISPLAY_NAMES = {
   creatina: 'la creatina', proteine: 'le proteine in polvere', aminoacidi: 'gli aminoacidi',
   omega3: "l'omega-3", vitaminaD: 'la vitamina D', magnesio: 'il magnesio',
   elettroliti: 'gli elettroliti', caffeina: 'la caffeina',
+  betaAlanina: 'la beta-alanina', glutammina: 'la glutammina', zma: 'lo ZMA',
+  multivitaminico: 'il multivitaminico', collagene: 'il collagene', citrullina: 'la citrullina',
+  melatonina: 'la melatonina', taurina: 'la taurina',
 };
 
 // Obiettivi per cui ciascuna sostanza ha il supporto più solido in letteratura sportiva: usato
@@ -586,6 +597,14 @@ const SUPPLEMENT_GOAL_RELEVANCE = {
   magnesio: ['recupero', 'benessere'],
   elettroliti: ['performance', 'dimagrimento'],
   caffeina: ['performance', 'forza', 'dimagrimento'],
+  betaAlanina: ['performance', 'forza'],
+  glutammina: ['recupero', 'benessere'],
+  zma: ['recupero', 'benessere'],
+  multivitaminico: ['benessere'],
+  collagene: ['recupero', 'benessere'],
+  citrullina: ['performance', 'forza'],
+  melatonina: ['recupero', 'benessere'],
+  taurina: ['performance', 'recupero'],
 };
 
 // Senza un obiettivo dichiarato per quell'integratore, nessun messaggio: mai dedurre un giudizio di
@@ -750,6 +769,100 @@ const SUPPLEMENT_EVALUATORS = {
         out.push(suppMsg('attenzione', 'caffeina-dose-alta-perkg', `Il dosaggio dichiarato corrisponde a circa ${perKg}mg/kg, sopra il range comunemente citato per un adulto (3-6mg/kg). Valuta con un professionista se è appropriato per te.`, { perKg }));
       } else {
         out.push(suppMsg('positivo', 'caffeina-dose-ok', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) rientra nei range comunemente citati.`, { mg: dosage.mg }));
+      }
+    }
+    return out;
+  },
+  betaAlanina(entry, ctx, dosage) {
+    const out = [];
+    if (dosage?.mg != null) {
+      const grams = dosage.mg / 1000;
+      if (grams < 2) {
+        out.push(suppMsg('miglioramento', 'betaAlanina-dose-bassa', `Il dosaggio dichiarato (~${grams}g/giorno) è sotto il range comunemente usato in letteratura (3.2-6.4g/giorno) per un effetto apprezzabile sulla carnosina muscolare.`, { grams }));
+      } else if (grams > 8) {
+        out.push(suppMsg('attenzione', 'betaAlanina-dose-alta', `Il dosaggio dichiarato (~${grams}g/giorno) è sopra il range comunemente usato (3.2-6.4g/giorno): non offre generalmente benefici aggiuntivi e aumenta la probabilità di formicolio (parestesia).`, { grams }));
+      } else {
+        out.push(suppMsg('positivo', 'betaAlanina-dose-ok', `Il dosaggio dichiarato (~${grams}g/giorno) rientra nel range comunemente usato in letteratura (3.2-6.4g/giorno).`, { grams }));
+      }
+    }
+    out.push(suppMsg('consiglio', 'betaAlanina-parestesia', 'Un formicolio temporaneo e innocuo (parestesia) è un effetto noto e dose-dipendente della beta-alanina, più comune con dosi singole elevate: dividerla in più assunzioni durante il giorno può ridurlo.'));
+    return out;
+  },
+  glutammina(entry, ctx, dosage) {
+    const out = [];
+    if (dosage?.mg != null) {
+      const grams = dosage.mg / 1000;
+      if (grams < 3) {
+        out.push(suppMsg('consiglio', 'glutammina-dose-bassa', `Il dosaggio dichiarato (~${grams}g/giorno) è sotto il range comunemente usato (5-10g/giorno).`, { grams }));
+      } else if (grams > 20) {
+        out.push(suppMsg('attenzione', 'glutammina-dose-alta', `Il dosaggio dichiarato (~${grams}g/giorno) è sopra il range comunemente usato (5-10g/giorno): dosaggi molto alti sono stati associati a disturbi gastrointestinali in alcuni studi.`, { grams }));
+      } else {
+        out.push(suppMsg('positivo', 'glutammina-dose-ok', `Il dosaggio dichiarato (~${grams}g/giorno) rientra nel range comunemente usato (5-10g/giorno).`, { grams }));
+      }
+    }
+    out.push(suppMsg('consiglio', 'glutammina-evidenze', 'Le evidenze sul beneficio della glutammina per la crescita muscolare in persone già allenate sono deboli: può essere più rilevante come supporto intestinale/immunitario nei periodi di carico di allenamento molto elevato.'));
+    return out;
+  },
+  zma(entry, ctx, dosage, timing) {
+    const out = [];
+    if (timing === 'mattina') {
+      out.push(suppMsg('miglioramento', 'zma-timing', 'Lo ZMA (zinco-magnesio-B6) viene generalmente assunto la sera, lontano dai pasti contenenti calcio: potresti valutare di spostarne l\'assunzione.'));
+    }
+    out.push(suppMsg('consiglio', 'zma-evidenze', 'Le evidenze su ZMA come booster ormonale o di performance sono deboli in chi non ha una carenza di zinco o magnesio: resta comunque un modo comodo per coprire il fabbisogno di questi due minerali.'));
+    return out;
+  },
+  multivitaminico(entry) {
+    return [suppMsg('consiglio', 'multivitaminico-ruolo', 'Un multivitaminico è generalmente pensato come "rete di sicurezza" nutrizionale, non come sostituto di una dieta varia: è più utile se la dieta ha lacune specifiche piuttosto che come base di partenza.')];
+  },
+  collagene(entry, ctx, dosage) {
+    const out = [];
+    if (dosage?.mg != null) {
+      const grams = dosage.mg / 1000;
+      if (grams < 5) {
+        out.push(suppMsg('consiglio', 'collagene-dose-bassa', `Il dosaggio dichiarato (~${grams}g/giorno) è sotto il range comunemente usato negli studi su tendini/articolazioni (10-15g/giorno).`, { grams }));
+      } else {
+        out.push(suppMsg('positivo', 'collagene-dose-ok', `Il dosaggio dichiarato (~${grams}g/giorno) rientra nel range comunemente usato in letteratura (10-15g/giorno).`, { grams }));
+      }
+    }
+    out.push(suppMsg('consiglio', 'collagene-vitc', 'Assumerlo insieme a una fonte di vitamina C può favorire la sintesi di collagene da parte dell\'organismo.'));
+    return out;
+  },
+  citrullina(entry, ctx, dosage, timing) {
+    const out = [];
+    if (dosage?.mg != null) {
+      const grams = dosage.mg / 1000;
+      if (grams < 3) {
+        out.push(suppMsg('miglioramento', 'citrullina-dose-bassa', `Il dosaggio dichiarato (~${grams}g/giorno) è sotto il range comunemente usato (6-8g/giorno come citrullina malato).`, { grams }));
+      } else if (grams > 10) {
+        out.push(suppMsg('attenzione', 'citrullina-dose-alta', `Il dosaggio dichiarato (~${grams}g/giorno) è sopra il range comunemente usato (6-8g/giorno): dosi molto alte possono aumentare il rischio di disturbi gastrointestinali senza benefici aggiuntivi.`, { grams }));
+      } else {
+        out.push(suppMsg('positivo', 'citrullina-dose-ok', `Il dosaggio dichiarato (~${grams}g/giorno) rientra nel range comunemente usato (6-8g/giorno).`, { grams }));
+      }
+    }
+    if (timing !== 'preWorkout') {
+      out.push(suppMsg('consiglio', 'citrullina-timing', 'Viene generalmente assunta 30-60 minuti prima dell\'allenamento per il massimo effetto su pump e performance.'));
+    }
+    return out;
+  },
+  melatonina(entry, ctx, dosage, timing) {
+    const out = [];
+    if (timing === 'mattina') {
+      out.push(suppMsg('attenzione', 'melatonina-timing-mattina', 'Assumere melatonina al mattino può disallineare il ritmo circadiano invece di supportarlo: è pensata per l\'assunzione serale, generalmente 30-60 minuti prima di dormire.'));
+    }
+    if (dosage?.mg != null && dosage.mg > 10) {
+      out.push(suppMsg('attenzione', 'melatonina-dose-alta', `Il dosaggio dichiarato (~${dosage.mg}mg) è sopra il range comunemente usato per il sonno (0.5-5mg): dosi più alte non sono generalmente più efficaci e possono aumentare la sonnolenza residua al risveglio.`, { mg: dosage.mg }));
+    }
+    return out;
+  },
+  taurina(entry, ctx, dosage) {
+    const out = [];
+    if (dosage?.mg != null) {
+      if (dosage.mg < 500) {
+        out.push(suppMsg('consiglio', 'taurina-dose-bassa', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) è sotto il range comunemente usato (1000-3000mg/giorno).`, { mg: dosage.mg }));
+      } else if (dosage.mg > 6000) {
+        out.push(suppMsg('attenzione', 'taurina-dose-alta', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) è sopra il range comunemente usato (1000-3000mg/giorno).`, { mg: dosage.mg }));
+      } else {
+        out.push(suppMsg('positivo', 'taurina-dose-ok', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) rientra nel range comunemente usato (1000-3000mg/giorno).`, { mg: dosage.mg }));
       }
     }
     return out;
