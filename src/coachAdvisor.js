@@ -1154,7 +1154,84 @@ function candidatesForGoal(goal) {
 const HIGH_INTENSITY_SPECIFIC = new Set(['betaAlanina', 'citrullina', 'caffeina']);
 const LOW_FREQUENCY_THRESHOLD = 2; // sessioni/settimana, stessa soglia già usata per gli elettroliti in SUPPLEMENT_EVALUATORS
 
-export function recommendSupplements({ profile, weightKg, heightCm, age, gender, leanMassKg, sessionsInWindow, hasDietData, existingSupplements }) {
+// ---------- ANALISI DELL'ALIMENTAZIONE REALMENTE REGISTRATA ----------
+// I consigli sugli integratori devono riflettere ciò che il cliente mangia DAVVERO (diario
+// alimentare), mai la sola presenza o assenza di un piano nutrizionale assegnato dal coach: un
+// cliente può registrare i pasti in autonomia senza che il coach gli abbia mai assegnato un target,
+// e in quel caso il motore deve comunque poter commentare i dati reali. Se non risulta alcun pasto
+// registrato nella finestra, degrada a hasData: false — mai un giudizio su dati inesistenti.
+const CARB_RANGE_G_PER_KG = [3, 6]; // range informativo per chi si allena regolarmente
+const FAT_RANGE_G_PER_KG = [0.8, 1.2]; // soglia minima comunemente citata per la salute ormonale
+const KCAL_STATUS_MARGIN = 150; // stessa soglia già usata da runCoachAdvisor per deficit/surplus/mantenimento
+
+function classifyPerKg(perKg, range) {
+  if (perKg == null) return null;
+  if (perKg < range[0]) return 'basso';
+  if (perKg > range[1]) return 'alto';
+  return 'adeguato';
+}
+
+export function analyzeLoggedNutrition({ avgKcal, avgProtein, avgCarbs, avgFat, daysLogged, weightKg, tdee, calorieTarget }) {
+  if (!daysLogged) return { hasData: false };
+
+  const weight = inPlausibleRange(weightKg != null ? Number(weightKg) : null, 'weightKg') ? Number(weightKg) : null;
+  const proteinPerKg = (avgProtein != null && weight) ? Math.round((avgProtein / weight) * 100) / 100 : null;
+  const carbsPerKg = (avgCarbs != null && weight) ? Math.round((avgCarbs / weight) * 100) / 100 : null;
+  const fatPerKg = (avgFat != null && weight) ? Math.round((avgFat / weight) * 100) / 100 : null;
+
+  const target = calorieTarget ?? tdee ?? null;
+  let calorieStatus = null;
+  if (avgKcal != null && target != null) {
+    calorieStatus = Math.abs(avgKcal - target) <= KCAL_STATUS_MARGIN ? 'mantenimento' : avgKcal > target ? 'surplus' : 'deficit';
+  }
+
+  const messages = [];
+  if (avgKcal != null) {
+    if (target != null) {
+      const diff = Math.round(avgKcal - target);
+      messages.push({
+        id: 'kcal-vs-target', severity: calorieStatus === 'mantenimento' ? 'info' : 'action',
+        message: calorieStatus === 'mantenimento'
+          ? `In media assumi ${avgKcal} kcal al giorno, in linea con il target stimato (${target} kcal).`
+          : diff > 0
+            ? `In media assumi ${avgKcal} kcal al giorno, circa ${diff} sopra il target stimato (${target} kcal).`
+            : `In media assumi ${avgKcal} kcal al giorno, circa ${Math.abs(diff)} sotto il target stimato (${target} kcal).`,
+        basis: { avgKcal, target, diff },
+      });
+    } else {
+      messages.push({ id: 'kcal-senza-target', severity: 'info', message: `In media assumi ${avgKcal} kcal al giorno.`, basis: { avgKcal } });
+    }
+  }
+
+  const proteinLevel = classifyPerKg(proteinPerKg, PROTEIN_RANGE_G_PER_KG);
+  if (proteinLevel) {
+    messages.push({
+      id: `proteine-${proteinLevel}`, severity: proteinLevel === 'basso' ? 'action' : 'info',
+      message: proteinLevel === 'adeguato'
+        ? `L'apporto proteico (~${proteinPerKg} g/kg) è adeguato al tuo obiettivo.`
+        : proteinLevel === 'basso'
+          ? `L'apporto proteico (~${proteinPerKg} g/kg) è sotto il range consigliato (${PROTEIN_RANGE_G_PER_KG[0]}-${PROTEIN_RANGE_G_PER_KG[1]} g/kg).`
+          : `L'apporto proteico (~${proteinPerKg} g/kg) è sopra il range tipicamente consigliato (${PROTEIN_RANGE_G_PER_KG[0]}-${PROTEIN_RANGE_G_PER_KG[1]} g/kg): probabilmente non è necessario aumentarlo ulteriormente.`,
+      basis: { proteinPerKg },
+    });
+  }
+
+  const carbsLevel = classifyPerKg(carbsPerKg, CARB_RANGE_G_PER_KG);
+  if (carbsLevel === 'basso') {
+    messages.push({ id: 'carboidrati-bassi', severity: 'info', message: `I carboidrati (~${carbsPerKg} g/kg) risultano leggermente bassi per sostenere gli allenamenti.`, basis: { carbsPerKg } });
+  } else if (carbsLevel === 'adeguato') {
+    messages.push({ id: 'carboidrati-adeguati', severity: 'info', message: `I carboidrati (~${carbsPerKg} g/kg) sono nella norma per sostenere gli allenamenti.`, basis: { carbsPerKg } });
+  }
+
+  const fatLevel = classifyPerKg(fatPerKg, FAT_RANGE_G_PER_KG);
+  if (fatLevel === 'basso') {
+    messages.push({ id: 'grassi-bassi', severity: 'info', message: `I grassi (~${fatPerKg} g/kg) sono sotto la soglia minima comunemente consigliata (${FAT_RANGE_G_PER_KG[0]} g/kg).`, basis: { fatPerKg } });
+  }
+
+  return { hasData: true, avgKcal, avgProtein, avgCarbs, avgFat, daysLogged, proteinPerKg, carbsPerKg, fatPerKg, calorieStatus, messages };
+}
+
+export function recommendSupplements({ profile, weightKg, heightCm, age, gender, leanMassKg, sessionsInWindow, avgKcal, avgProtein, avgCarbs, avgFat, daysLogged, tdee, calorieTarget, existingSupplements }) {
   const missingRequiredFields = computeMissingRequiredFields({ weightKg, heightCm, age, gender, activityLevel: profile?.activity_level, leanMassKg });
   const goalConfirmed = !!profile?.ai_goal_confirmed_at;
   const goal = FASE_TO_GOAL[profile?.fase] || null;
@@ -1166,12 +1243,27 @@ export function recommendSupplements({ profile, weightKg, heightCm, age, gender,
 
   const existing = (existingSupplements || []).filter(s => s && s.name && s.name.trim());
   const existingKeys = new Set(existing.map(s => matchSupplementKey(s.name)).filter(Boolean));
+  const nutrition = analyzeLoggedNutrition({ avgKcal, avgProtein, avgCarbs, avgFat, daysLogged, weightKg, tdee, calorieTarget });
 
   let candidateKeys = candidatesForGoal(goal).filter(k => !existingKeys.has(k));
   if (sessionsInWindow != null && sessionsInWindow < LOW_FREQUENCY_THRESHOLD) {
     candidateKeys = candidateKeys.filter(k => !HIGH_INTENSITY_SPECIFIC.has(k));
   }
-  const recommendations = candidateKeys.filter(k => SUPPLEMENT_INFO[k]).map(key => ({ key, ...SUPPLEMENT_INFO[key] }));
+  // Le proteine sono l'unico integratore, tra quelli candidati, la cui necessità dipende
+  // direttamente da un macro misurabile nel diario: se l'apporto reale è già nel range
+  // consigliato, la nota lo dichiara esplicitamente "probabilmente non necessaria" invece di
+  // presentarla come se servisse sempre — senza però nasconderla, resta comunque pertinente
+  // all'obiettivo. Senza dati alimentari reali la nota di default (informativa, mai allarmistica)
+  // resta invariata: mai inventare un giudizio su un diario vuoto.
+  const recommendations = candidateKeys.filter(k => SUPPLEMENT_INFO[k]).map(key => {
+    const item = { key, ...SUPPLEMENT_INFO[key] };
+    if (key === 'proteine' && nutrition.hasData && nutrition.proteinPerKg != null) {
+      item.note = nutrition.proteinPerKg >= PROTEIN_RANGE_G_PER_KG[0]
+        ? `Il tuo apporto proteico dalla dieta registrata risulta già adeguato (~${nutrition.proteinPerKg} g/kg): un integratore proteico resta un'opzione pratica ma probabilmente non necessaria.`
+        : `Il tuo apporto proteico dalla dieta registrata è di circa ${nutrition.proteinPerKg} g/kg, sotto il range consigliato: un integratore proteico può essere un'opzione pratica per colmare il divario, senza sostituire gli alimenti.`;
+    }
+    return item;
+  });
 
   // Integratori già dichiarati e pertinenti all'obiettivo di fase: mai riproposti come nuovo
   // consiglio (esclusi sopra da candidateKeys). Nota: qui non si afferma se l'obiettivo che il
@@ -1183,14 +1275,11 @@ export function recommendSupplements({ profile, weightKg, heightCm, age, gender,
     .filter(k => (SUPPLEMENT_GOAL_RELEVANCE[k] || []).includes(goal === 'mantenimento' ? 'benessere' : goal) && SUPPLEMENT_INFO[k])
     .map(key => ({ key, ...SUPPLEMENT_INFO[key] }));
 
-  const dietNote = hasDietData === false && recommendations.some(r => r.key === 'proteine')
-    ? 'Non risulta ancora un piano alimentare assegnato dal tuo coach: parlane con lui, soprattutto se stai valutando un\'integrazione proteica.'
-    : null;
-
   return {
     needsProfileData: false,
     goal, goalLabel: supplementGoalLabel(goal),
-    recommendations, alreadyTaking, dietNote,
+    recommendations, alreadyTaking,
+    nutritionSummary: nutrition.hasData ? nutrition : null,
     disclaimer: SUPPLEMENT_DISCLAIMER,
   };
 }

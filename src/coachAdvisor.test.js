@@ -12,7 +12,7 @@ import {
   computeDeloadPercent, suggestFoodsForNutrient, generateMealSuggestions,
   runCoachAdvisor, ACTIVITY_MULTIPLIERS, computeSupplementAdvice, SUPPLEMENT_DISCLAIMER,
   supplementGoalLabel, recommendSupplements, TIMING_SLOTS, isPreciseTime, timingSlotLabel,
-  composeDosageForEngine,
+  composeDosageForEngine, analyzeLoggedNutrition,
 } from './coachAdvisor.js';
 
 const dstr = (daysAgo, from = Date.now()) => new Date(from - daysAgo * 86400000).toISOString().slice(0, 10);
@@ -1095,13 +1095,39 @@ describe('recommendSupplements', () => {
     expect(r.recommendations.length).toBeGreaterThan(0);
   });
 
-  it('6. cliente senza piano alimentare -> nota informativa solo se le proteine sono tra i consigli', () => {
-    const withoutDiet = recommendSupplements({ ...completeProfile('bulk'), hasDietData: false, existingSupplements: [] });
-    expect(withoutDiet.dietNote).not.toBeNull();
-    const withDiet = recommendSupplements({ ...completeProfile('bulk'), hasDietData: true, existingSupplements: [] });
-    expect(withDiet.dietNote).toBeNull();
-    const mantenimentoSenzaDieta = recommendSupplements({ ...completeProfile('mantenimento'), hasDietData: false, existingSupplements: [] });
-    expect(mantenimentoSenzaDieta.dietNote).toBeNull();
+  it('6. cliente senza alcun pasto registrato -> nessun piano alimentare menzionato, nutritionSummary nullo, raccomandazioni comunque generate', () => {
+    const r = recommendSupplements({ ...completeProfile('bulk'), existingSupplements: [] });
+    expect(r.nutritionSummary).toBeNull();
+    expect(r.recommendations.length).toBeGreaterThan(0);
+    expect(JSON.stringify(r)).not.toMatch(/piano alimentare/i);
+  });
+
+  it('proteine già coperte dalla dieta registrata -> nota "probabilmente non necessaria", mai rimossa dalla lista', () => {
+    const r = recommendSupplements({
+      ...completeProfile('bulk'), existingSupplements: [],
+      avgKcal: 2800, avgProtein: 160, avgCarbs: 300, avgFat: 90, daysLogged: 10, tdee: 2700,
+    });
+    const proteine = r.recommendations.find(x => x.key === 'proteine');
+    expect(proteine).toBeTruthy();
+    expect(proteine.note).toMatch(/già adeguato/i);
+    expect(proteine.note).toMatch(/probabilmente non necessaria/i);
+  });
+
+  it('proteine sotto il range dalla dieta registrata -> nota che spiega l\'utilità pratica, senza sostituire il cibo', () => {
+    const r = recommendSupplements({
+      ...completeProfile('bulk'), existingSupplements: [],
+      avgKcal: 2200, avgProtein: 70, avgCarbs: 250, avgFat: 70, daysLogged: 10, tdee: 2700,
+    });
+    const proteine = r.recommendations.find(x => x.key === 'proteine');
+    expect(proteine).toBeTruthy();
+    expect(proteine.note).toMatch(/sotto il range consigliato/i);
+    expect(proteine.note).toMatch(/senza sostituire gli alimenti/i);
+  });
+
+  it('nessun pasto registrato -> la nota della raccomandazione proteine resta quella di default, mai un giudizio su dati inesistenti', () => {
+    const r = recommendSupplements({ ...completeProfile('bulk'), existingSupplements: [] });
+    const proteine = r.recommendations.find(x => x.key === 'proteine');
+    expect(proteine.note).toBeNull();
   });
 
   it('7. profilo incompleto (peso mancante) -> needsProfileData true, peso tra i campi mancanti, nessuna raccomandazione', () => {
@@ -1155,6 +1181,74 @@ describe('recommendSupplements', () => {
     expect(gated.disclaimer).toBe(SUPPLEMENT_DISCLAIMER);
     const full = recommendSupplements({ ...completeProfile('bulk'), existingSupplements: [] });
     expect(full.disclaimer).toBe(SUPPLEMENT_DISCLAIMER);
+  });
+});
+
+describe('analyzeLoggedNutrition (consigli integrazione basati sui dati alimentari reali, non sul piano assegnato)', () => {
+  it('nessun pasto registrato (daysLogged 0 o assente) -> hasData false, nessun giudizio fabbricato', () => {
+    expect(analyzeLoggedNutrition({ avgKcal: null, avgProtein: null, avgCarbs: null, avgFat: null, daysLogged: 0, weightKg: 80 })).toEqual({ hasData: false });
+    expect(analyzeLoggedNutrition({ daysLogged: undefined, weightKg: 80 })).toEqual({ hasData: false });
+  });
+
+  it('kcal in deficit rispetto al target -> calorieStatus deficit, messaggio con i numeri reali', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 1850, avgProtein: 160, avgCarbs: 150, avgFat: 55, daysLogged: 5, weightKg: 80, calorieTarget: 2300 });
+    expect(r.hasData).toBe(true);
+    expect(r.calorieStatus).toBe('deficit');
+    expect(r.messages.find(m => m.id === 'kcal-vs-target').message).toContain('1850');
+  });
+
+  it('kcal in surplus rispetto al target -> calorieStatus surplus', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 3200, avgProtein: 180, avgCarbs: 400, avgFat: 100, daysLogged: 5, weightKg: 80, calorieTarget: 2800 });
+    expect(r.calorieStatus).toBe('surplus');
+  });
+
+  it('kcal entro il margine del target -> calorieStatus mantenimento', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 2350, avgProtein: 160, avgCarbs: 250, avgFat: 80, daysLogged: 5, weightKg: 80, calorieTarget: 2300 });
+    expect(r.calorieStatus).toBe('mantenimento');
+  });
+
+  it('senza calorieTarget ma con tdee -> usa il tdee come riferimento', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 1800, avgProtein: 100, avgCarbs: 150, avgFat: 50, daysLogged: 5, weightKg: 80, tdee: 2500 });
+    expect(r.calorieStatus).toBe('deficit');
+  });
+
+  it('né calorieTarget né tdee -> nessun calorieStatus, ma il messaggio kcal resta (solo il numero, senza giudizio)', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 1850, avgProtein: 100, avgCarbs: 150, avgFat: 50, daysLogged: 5, weightKg: 80 });
+    expect(r.calorieStatus).toBeNull();
+    const msg = r.messages.find(m => m.id === 'kcal-senza-target');
+    expect(msg.message).toBe('In media assumi 1850 kcal al giorno.');
+  });
+
+  it('proteine adeguate (1.6-2.2 g/kg) -> messaggio positivo "adeguato al tuo obiettivo"', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 2500, avgProtein: 160, avgCarbs: 250, avgFat: 80, daysLogged: 5, weightKg: 80 });
+    expect(r.proteinPerKg).toBe(2);
+    expect(r.messages.find(m => m.id === 'proteine-adeguato').message).toContain('adeguato al tuo obiettivo');
+  });
+
+  it('proteine sotto il range -> messaggio con severity action', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 2000, avgProtein: 70, avgCarbs: 250, avgFat: 80, daysLogged: 5, weightKg: 80 });
+    const msg = r.messages.find(m => m.id === 'proteine-basso');
+    expect(msg.severity).toBe('action');
+    expect(msg.message).toContain('sotto il range consigliato');
+  });
+
+  it('carboidrati sotto il range (esempio dalla richiesta) -> "leggermente bassi per sostenere gli allenamenti"', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 1850, avgProtein: 160, avgCarbs: 150, avgFat: 55, daysLogged: 5, weightKg: 80 });
+    expect(r.carbsPerKg).toBe(1.88);
+    expect(r.messages.find(m => m.id === 'carboidrati-bassi').message).toContain('leggermente bassi per sostenere gli allenamenti');
+  });
+
+  it('grassi sotto la soglia minima -> messaggio dedicato', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 2000, avgProtein: 160, avgCarbs: 300, avgFat: 40, daysLogged: 5, weightKg: 80 });
+    expect(r.messages.find(m => m.id === 'grassi-bassi')).toBeTruthy();
+  });
+
+  it('peso non plausibile o mancante -> niente calcoli per-kg (mai un peso indovinato), ma il messaggio kcal resta', () => {
+    const r = analyzeLoggedNutrition({ avgKcal: 1850, avgProtein: 160, avgCarbs: 150, avgFat: 55, daysLogged: 5, weightKg: null });
+    expect(r.proteinPerKg).toBeNull();
+    expect(r.carbsPerKg).toBeNull();
+    expect(r.fatPerKg).toBeNull();
+    expect(r.messages.find(m => m.id === 'kcal-senza-target')).toBeTruthy();
   });
 });
 

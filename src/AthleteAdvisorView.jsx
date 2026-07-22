@@ -26,21 +26,19 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
   const [checkIns, setCheckIns] = useState([]);
   const [activeWorkout, setActiveWorkout] = useState(null);
   const [supplements, setSupplements] = useState([]);
-  const [nutritionTargets, setNutritionTargets] = useState(null);
 
   useEffect(() => {
     if (!athleteId) { setLoading(false); return; }
     let cancelled = false;
     const load = async () => {
       const since = new Date(Date.now() - FETCH_DAYS * 86400000).toISOString().slice(0, 10);
-      const [{ data: meas }, { data: log }, { data: sess }, { data: ci }, { data: wk }, { data: supp }, { data: targets }] = await Promise.all([
+      const [{ data: meas }, { data: log }, { data: sess }, { data: ci }, { data: wk }, { data: supp }] = await Promise.all([
         supabase.from('measurements').select('*').eq('athlete_id', athleteId).order('date', { ascending: false }),
         supabase.from('food_log').select('*').eq('user_id', athleteId).gte('log_date', since).order('log_date', { ascending: true }),
         supabase.from('workout_sessions').select('*').eq('athlete_id', athleteId).gte('date', since),
         supabase.from('check_ins').select('*').eq('athlete_id', athleteId).order('date', { ascending: false }).limit(30),
         supabase.from('workouts').select('*').eq('athlete_id', athleteId).order('created_at', { ascending: false }),
         supabase.from('supplements').select('*').eq('athlete_id', athleteId).order('created_at', { ascending: false }),
-        supabase.from('nutrition_targets').select('*').eq('athlete_id', athleteId).maybeSingle(),
       ]);
       if (cancelled) return;
       setMeasurements(meas || []);
@@ -48,7 +46,6 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
       setWorkoutSessions(sess || []);
       setCheckIns(ci || []);
       setSupplements(supp || []);
-      setNutritionTargets(targets || null);
       const now = Date.now();
       const active = (wk || []).filter(w => !w.expires_at || new Date(w.expires_at).getTime() > now);
       // Stesso criterio di scelta di CoachAdvisorTab.jsx (ordina per updated_at/created_at più
@@ -67,7 +64,6 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
       .on('postgres_changes', { event: '*', schema: 'public', table: 'check_ins', filter: `athlete_id=eq.${athleteId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'workouts', filter: `athlete_id=eq.${athleteId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'supplements', filter: `athlete_id=eq.${athleteId}` }, load)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'nutrition_targets', filter: `athlete_id=eq.${athleteId}` }, load)
       .subscribe();
     return () => { cancelled = true; supabase.removeChannel(channel); };
   }, [athleteId]);
@@ -79,14 +75,14 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
 
   // I consigli sull'integrazione non dipendono dal gate di conferma obiettivo (result?.needsGoalConfirmation):
   // per esplicita richiesta devono restare disponibili anche a chi non ha una scheda attiva o un
-  // piano alimentare confermato. proteinPerKg/sessionsInWindow arrivano da `result` solo se già
-  // calcolati lì (mai ricalcolati qui in modo indipendente), altrimenti restano undefined e il
-  // motore di computeSupplementAdvice degrada in modo pulito.
+  // piano alimentare assegnato dal coach. Tutto ciò che riguarda la dieta (proteinPerKg, kcal/macro
+  // medi, tdee/calorieTarget) arriva da `result` — calcolato da runCoachAdvisor a partire dal diario
+  // alimentare REALE (food_log), mai dalla sola presenza di un target assegnato dal coach — così i
+  // consigli restano utili anche a chi registra i pasti in autonomia senza alcun piano.
   const vitals = useMemo(() => resolveVitals({ profile, measurements }), [profile, measurements]);
   const proteinPerKg = (result?.intake?.avgProtein != null && vitals.weightKg > 0)
     ? Math.round((result.intake.avgProtein / vitals.weightKg) * 100) / 100 : null;
   const sessionsInWindow = result?.trainingLoad?.sessionsInWindow ?? null;
-  const hasDietData = nutritionTargets != null && nutritionTargets.kcal != null;
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#09090b', color: 'white', fontFamily: 'Manrope, sans-serif', zIndex: 50, overflowY: 'auto', paddingBottom: '60px' }}>
@@ -171,7 +167,9 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
             vitals={vitals}
             proteinPerKg={proteinPerKg}
             sessionsInWindow={sessionsInWindow}
-            hasDietData={hasDietData}
+            intake={result?.intake}
+            tdee={result?.tdee}
+            calorieTarget={result?.calorieTarget}
             onOpenMessages={onOpenMessages}
           />
         )}
@@ -196,7 +194,7 @@ const RELIABILITY_LABELS = { alta: 'Alta', media: 'Media', bassa: 'Bassa' };
 // 2) computeSupplementAdvice valuta nello specifico ciò che è già stato dichiarato nella sezione
 //    Misure → 🧪 Integrazione. Ogni analisi (quando c'è qualcosa da analizzare) viene salvata come
 // riga immutabile in supplement_analyses — è così che nasce lo storico che il coach può consultare.
-function SupplementAdviceCard({ athleteId, profile, supplements, vitals, proteinPerKg, sessionsInWindow, hasDietData, onOpenMessages }) {
+function SupplementAdviceCard({ athleteId, profile, supplements, vitals, proteinPerKg, sessionsInWindow, intake, tdee, calorieTarget, onOpenMessages }) {
   const [advice, setAdvice] = useState(null);
   const [recommendation, setRecommendation] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -210,7 +208,9 @@ function SupplementAdviceCard({ athleteId, profile, supplements, vitals, protein
     try {
       const rec = recommendSupplements({
         profile, weightKg: vitals.weightKg, heightCm: vitals.heightCm, age: vitals.age,
-        gender: vitals.gender, leanMassKg: vitals.leanMassKg, sessionsInWindow, hasDietData,
+        gender: vitals.gender, leanMassKg: vitals.leanMassKg, sessionsInWindow,
+        avgKcal: intake?.avgKcal, avgProtein: intake?.avgProtein, avgCarbs: intake?.avgCarbs,
+        avgFat: intake?.avgFat, daysLogged: intake?.daysLogged, tdee, calorieTarget,
         existingSupplements: supplements,
       });
       setRecommendation(rec);
@@ -307,8 +307,17 @@ function SupplementAdviceCard({ athleteId, profile, supplements, vitals, protein
           {recommendation.recommendations.length === 0 && recommendation.alreadyTaking.length > 0 && (
             <div style={{ fontSize: '12px', color: '#52525b', fontStyle: 'italic', marginBottom: '10px' }}>Hai già dichiarato tutti gli integratori più rilevanti per questo obiettivo.</div>
           )}
-          {recommendation.dietNote && (
-            <div style={{ fontSize: '12px', color: '#f59e0b', lineHeight: 1.5, marginBottom: '10px' }}>⚠️ {recommendation.dietNote}</div>
+          {recommendation.nutritionSummary && recommendation.nutritionSummary.messages.length > 0 && (
+            <div style={{ marginBottom: '10px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#d4d4d8', marginBottom: '6px' }}>📊 La tua alimentazione (dati reali dal diario)</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {recommendation.nutritionSummary.messages.map(m => (
+                  <div key={m.id} style={{ fontSize: '12px', color: m.severity === 'action' ? '#f59e0b' : '#a1a1aa', lineHeight: 1.5, background: '#09090b', border: '1px solid #27272a', borderRadius: '8px', padding: '8px 10px' }}>
+                    {m.message}
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}
