@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from './supabase.js';
-import { runCoachAdvisor, resolveVitals, computeSupplementAdvice, recommendSupplements } from './coachAdvisor.js';
+import { runCoachAdvisor, resolveVitals, computeSupplementAdvice, recommendSupplements, composeDosageForEngine } from './coachAdvisor.js';
 
 const WINDOW_DAYS = 28;
 const FETCH_DAYS = 60; // finestra più ampia del calcolo: copre anche il periodo precedente per il trend
@@ -216,9 +216,17 @@ function SupplementAdviceCard({ athleteId, profile, supplements, vitals, protein
       setRecommendation(rec);
       if (rec.needsProfileData) { setAdvice(null); return; }
 
+      // Il dosaggio raccolto dal form nuovo arriva come quantità+unità separate (dosage +
+      // dosage_unit): solo le unità di peso (g/mg) diventano un testo interpretabile dal motore,
+      // le altre (capsule/compresse/misurini/ml) restano senza giudizio numerico, mai un peso
+      // indovinato. Le righe legacy (dosage_unit assente) passano invariate: erano già testo libero.
+      const supplementsForEngine = supplements.map(s => ({
+        ...s,
+        dosage: s.dosage_unit ? composeDosageForEngine(s.dosage, s.dosage_unit) : s.dosage,
+      }));
       const result = supplements.length > 0 ? computeSupplementAdvice({
         age: vitals.age, gender: vitals.gender, weightKg: vitals.weightKg,
-        proteinPerKg, sessionsInWindow, supplements,
+        proteinPerKg, sessionsInWindow, supplements: supplementsForEngine,
       }) : null;
       setAdvice(result);
       if (result) {
@@ -227,7 +235,7 @@ function SupplementAdviceCard({ athleteId, profile, supplements, vitals, protein
         // per questo un avviso non bloccante invece di un alert che nasconderebbe il risultato.
         const { error } = await supabase.from('supplement_analyses').insert({
           athlete_id: athleteId,
-          snapshot: supplements.map(s => ({ name: s.name, brand: s.brand, dosage: s.dosage, timingSlots: s.timing_slots, goal: s.goal })),
+          snapshot: supplements.map(s => ({ name: s.name, brand: s.brand, dosage: s.dosage, timing_slots: s.timing_slots, goal: s.goal })),
           advice: result,
           reliability: result.reliability,
         });

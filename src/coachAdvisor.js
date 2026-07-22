@@ -656,6 +656,18 @@ function parseDosage(text) {
   return { mg: value, iu: null };
 }
 
+// Ponte tra il dosaggio strutturato raccolto dalla UI (quantità + unità separate, dal form
+// "🧪 Integrazione") e il testo che parseDosage sa interpretare. Solo le unità di peso (g/mg)
+// hanno un equivalente numerico affidabile: "capsule", "compresse", "misurini" e "ml" non hanno un
+// peso implicito senza conoscere il prodotto specifico — per queste, null invece di un peso
+// indovinato (es. "2 capsule" non deve mai diventare "2mg" solo perché mg è il default del parser
+// per il testo libero legacy).
+const WEIGHT_DOSAGE_UNITS = new Set(['g', 'mg']);
+export function composeDosageForEngine(amount, unit) {
+  if (!amount || !unit || !WEIGHT_DOSAGE_UNITS.has(unit)) return null;
+  return `${amount}${unit}`;
+}
+
 // I momenti fissi selezionabili nel form "🧪 Integrazione", più eventuali orari precisi (HH:MM):
 // unica fonte di verità per UI e motore, come già per SUPPLEMENT_GOALS. Un integratore può avere
 // più voci contemporaneamente (es. mattina + prima di dormire, per uno split in due dosi).

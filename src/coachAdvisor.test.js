@@ -12,6 +12,7 @@ import {
   computeDeloadPercent, suggestFoodsForNutrient, generateMealSuggestions,
   runCoachAdvisor, ACTIVITY_MULTIPLIERS, computeSupplementAdvice, SUPPLEMENT_DISCLAIMER,
   supplementGoalLabel, recommendSupplements, TIMING_SLOTS, isPreciseTime, timingSlotLabel,
+  composeDosageForEngine,
 } from './coachAdvisor.js';
 
 const dstr = (daysAgo, from = Date.now()) => new Date(from - daysAgo * 86400000).toISOString().slice(0, 10);
@@ -1238,5 +1239,31 @@ describe('orari di assunzione personalizzati (timingSlots)', () => {
       expect(msg).toBeTruthy();
       expect(msg.message).not.toContain('compatibile');
     });
+  });
+});
+
+describe('composeDosageForEngine (ponte dosaggio strutturato -> motore)', () => {
+  it('unità di peso (g/mg) -> stringa parseable', () => {
+    expect(composeDosageForEngine('5', 'g')).toBe('5g');
+    expect(composeDosageForEngine('500', 'mg')).toBe('500mg');
+  });
+  it('unità non di peso (capsule/compresse/misurini/ml) -> null, mai un peso indovinato', () => {
+    expect(composeDosageForEngine('2', 'capsule')).toBeNull();
+    expect(composeDosageForEngine('1', 'compresse')).toBeNull();
+    expect(composeDosageForEngine('1', 'misurini')).toBeNull();
+    expect(composeDosageForEngine('10', 'ml')).toBeNull();
+  });
+  it('quantità o unità mancante -> null', () => {
+    expect(composeDosageForEngine('', 'g')).toBeNull();
+    expect(composeDosageForEngine('5', '')).toBeNull();
+    expect(composeDosageForEngine(null, 'g')).toBeNull();
+  });
+  it('integrazione: un dosaggio in capsule non genera mai un giudizio "dose bassa/alta" in mg', () => {
+    const dosageForEngine = composeDosageForEngine('2', 'capsule');
+    const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: dosageForEngine }] });
+    expect(r.positives.some(m => m.id === 'creatina-dose-ok')).toBe(false);
+    expect(r.improvements.some(m => m.id === 'creatina-dose-bassa')).toBe(false);
+    expect(r.cautions.some(m => m.id === 'creatina-dose-alta')).toBe(false);
+    expect(r.tips.some(m => m.id === 'creatina-dose-mancante')).toBe(true);
   });
 });

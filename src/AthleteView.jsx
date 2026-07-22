@@ -3,6 +3,10 @@ import { UserContext } from './AuthGate.jsx';
 import { supabase } from './supabase.js';
 import { X, Plus, Save } from 'lucide-react';
 import { computeRecoveryScore, computeDeloadPercent, SUPPLEMENT_DISCLAIMER, SUPPLEMENT_GOALS, supplementGoalLabel, TIMING_SLOTS, timingSlotLabel } from './coachAdvisor.js';
+import {
+  SUPPLEMENT_CATEGORIES, DOSAGE_UNITS, WEEKDAYS, ALL_WEEKDAY_IDS,
+  categoryLabel, categoryIcon, searchCatalog, sortCatalog, groupByCategory, daysOfWeekSummary,
+} from './supplementCatalog.js';
 
 const DietTracker = lazy(() => import('./DietTracker.jsx'));
 const AthleteAdvisorView = lazy(() => import('./AthleteAdvisorView.jsx'));
@@ -379,12 +383,19 @@ function ProgressView({ athleteId, onClose }) {
 // campo "obiettivo" viene anche usato per giudicare la coerenza dei consigli, unica fonte di verità
 // per evitare che id/etichette divergano tra form e motore.
 
-function SupplementForm({ initial, onSave, onCancel, saving }) {
-  const [name, setName] = useState(initial?.name || '');
+function SupplementForm({ initial, catalogItem, onSave, onCancel, saving }) {
+  const [name, setName] = useState(initial?.name || catalogItem?.name || '');
   const [brand, setBrand] = useState(initial?.brand || '');
   const [dosage, setDosage] = useState(initial?.dosage || '');
+  // Nessun default silenzioso a 'g'/1: una riga esistente senza unità/frequenza dichiarate (es. una
+  // vecchia voce a testo libero come "3g") non deve mai vedersi assegnare un'unità o una frequenza
+  // che il cliente non ha scelto — altrimenti al salvataggio si scriverebbe un dato fabbricato
+  // (es. "3g" + unità "g" salvata a parte -> "3g g" mostrato ovunque).
+  const [dosageUnit, setDosageUnit] = useState(initial?.dosage_unit || '');
+  const [dailyIntakes, setDailyIntakes] = useState(initial?.daily_intakes != null ? String(initial.daily_intakes) : '');
   const [timingSlots, setTimingSlots] = useState(initial?.timing_slots || []);
   const [preciseTimeInput, setPreciseTimeInput] = useState('');
+  const [daysOfWeek, setDaysOfWeek] = useState(initial?.days_of_week?.length > 0 ? initial.days_of_week : ALL_WEEKDAY_IDS);
   const [goal, setGoal] = useState(initial?.goal || '');
   const [sideEffects, setSideEffects] = useState(initial?.side_effects || '');
   const [notes, setNotes] = useState(initial?.notes || '');
@@ -399,12 +410,48 @@ function SupplementForm({ initial, onSave, onCancel, saving }) {
     setPreciseTimeInput('');
   };
   const removeTiming = (v) => setTimingSlots(prev => prev.filter(s => s !== v));
+  // Almeno un giorno resta sempre selezionato: senza questo vincolo, deselezionare tutti e 7 i
+  // giorni produrrebbe lo stesso array vuoto [] usato per convenzione per "tutti i giorni" — un
+  // cliente che intende "nessun giorno" (per errore o per sospendere l'assunzione) si ritroverebbe
+  // invece "tutti i giorni" al successivo caricamento, l'esatto opposto di quanto lasciato sullo schermo.
+  const toggleDay = (id) => setDaysOfWeek(prev => {
+    if (prev.includes(id)) return prev.length > 1 ? prev.filter(d => d !== id) : prev;
+    return [...prev, id];
+  });
 
   return (
     <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '16px', marginBottom: '14px' }}>
-      <input style={inputStyle} placeholder="Integratore (es. Creatina monoidrato)*" value={name} onChange={e => setName(e.target.value)} />
+      {catalogItem && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', padding: '8px 10px', background: '#09090b', border: '1px solid #27272a', borderRadius: '10px' }}>
+          <span style={{ fontSize: '18px' }}>{categoryIcon(catalogItem.category)}</span>
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 700 }}>{catalogItem.name}</div>
+            <div style={{ fontSize: '10px', color: '#71717a' }}>{categoryLabel(catalogItem.category)}</div>
+          </div>
+        </div>
+      )}
+      {!catalogItem && (
+        <input style={inputStyle} placeholder="Integratore (es. Creatina monoidrato)*" value={name} onChange={e => setName(e.target.value)} />
+      )}
       <input style={inputStyle} placeholder="Marca (facoltativo)" value={brand} onChange={e => setBrand(e.target.value)} />
-      <input style={inputStyle} placeholder="Dosaggio giornaliero (es. 5g)" value={dosage} onChange={e => setDosage(e.target.value)} />
+
+      <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+        <input style={{ ...inputStyle, marginBottom: 0, flex: 1 }} placeholder="Dosaggio (es. 5)" value={dosage} onChange={e => setDosage(e.target.value)} />
+        <select style={{ ...inputStyle, marginBottom: 0, width: '110px', flex: 'none' }} value={dosageUnit} onChange={e => setDosageUnit(e.target.value)}>
+          <option value="">Unità</option>
+          {DOSAGE_UNITS.map(u => <option key={u.id} value={u.id}>{u.label}</option>)}
+        </select>
+      </div>
+
+      <div style={{ marginBottom: '10px' }}>
+        <div style={{ fontSize: '11px', color: '#71717a', marginBottom: '6px' }}>Assunzioni al giorno (facoltativo)</div>
+        <input type="number" min="1" max="10" placeholder="—" style={{ ...inputStyle, marginBottom: 0, width: '80px' }} value={dailyIntakes}
+          onChange={e => {
+            const raw = e.target.value;
+            if (raw === '') { setDailyIntakes(''); return; }
+            setDailyIntakes(String(Math.max(1, Math.min(10, Number(raw) || 1))));
+          }} />
+      </div>
 
       <div style={{ fontSize: '11px', color: '#71717a', marginBottom: '6px' }}>Orario/i di assunzione (facoltativo, puoi sceglierne più di uno)</div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
@@ -434,6 +481,16 @@ function SupplementForm({ initial, onSave, onCancel, saving }) {
         </div>
       )}
 
+      <div style={{ fontSize: '11px', color: '#71717a', marginBottom: '6px' }}>Giorni della settimana</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
+        {WEEKDAYS.map(d => (
+          <button key={d.id} type="button" onClick={() => toggleDay(d.id)}
+            style={{ width: '38px', padding: '6px 0', borderRadius: '8px', border: daysOfWeek.includes(d.id) ? '1px solid #ef4444' : '1px solid #3f3f46', background: daysOfWeek.includes(d.id) ? 'rgba(239,68,68,0.15)' : 'transparent', color: daysOfWeek.includes(d.id) ? '#ef4444' : '#a1a1aa', fontSize: '11px', fontWeight: 600, cursor: 'pointer' }}>
+            {d.label}
+          </button>
+        ))}
+      </div>
+
       <select style={inputStyle} value={goal} onChange={e => setGoal(e.target.value)}>
         <option value="">Obiettivo principale (facoltativo)</option>
         {SUPPLEMENT_GOALS.map(g => <option key={g.id} value={g.id}>{g.label}</option>)}
@@ -445,7 +502,10 @@ function SupplementForm({ initial, onSave, onCancel, saving }) {
         <button
           onClick={() => onSave({
             name: name.trim(), brand: brand.trim() || null, dosage: dosage.trim() || null,
-            timing_slots: timingSlots, goal: goal || null,
+            dosage_unit: (dosage.trim() && dosageUnit) ? dosageUnit : null,
+            daily_intakes: dailyIntakes === '' ? null : Number(dailyIntakes),
+            timing_slots: timingSlots, days_of_week: daysOfWeek.length === 7 ? [] : daysOfWeek,
+            goal: goal || null, catalog_id: catalogItem?.id || initial?.catalog_id || null,
             side_effects: sideEffects.trim() || null, notes: notes.trim() || null,
           })}
           disabled={!canSave}
@@ -457,13 +517,119 @@ function SupplementForm({ initial, onSave, onCancel, saving }) {
   );
 }
 
+const FAVORITES_STORAGE_PREFIX = 'palestraapp:supplement-favorites:';
+function loadFavoriteIds(athleteId) {
+  try {
+    const raw = localStorage.getItem(FAVORITES_STORAGE_PREFIX + athleteId);
+    return raw ? new Set(JSON.parse(raw)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+function persistFavoriteIds(athleteId, set) {
+  try { localStorage.setItem(FAVORITES_STORAGE_PREFIX + athleteId, JSON.stringify([...set])); } catch {}
+}
+
+const CATALOG_SORT_OPTIONS = [
+  { id: 'categoria', label: 'Per categoria' },
+  { id: 'alfabetico', label: 'Alfabetico' },
+  { id: 'popolari', label: 'Più utilizzati' },
+  { id: 'preferiti', label: 'Preferiti' },
+];
+
+function CatalogRow({ item, isFavorite, onToggleFavorite, onAdd }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', background: '#18181b', border: '1px solid #27272a', borderRadius: '12px', padding: '12px' }}>
+      <span style={{ fontSize: '22px', flexShrink: 0 }}>{categoryIcon(item.category)}</span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: '13px', fontWeight: 700 }}>{item.name}</div>
+        <div style={{ fontSize: '10px', color: '#71717a', marginBottom: '4px' }}>{categoryLabel(item.category)}</div>
+        <div style={{ fontSize: '11px', color: '#a1a1aa', lineHeight: 1.4 }}>{item.description}</div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        <button onClick={onToggleFavorite} style={{ background: 'none', border: 'none', color: isFavorite ? '#f59e0b' : '#3f3f46', fontSize: '18px', cursor: 'pointer', padding: 0, lineHeight: 1 }}>
+          {isFavorite ? '★' : '☆'}
+        </button>
+        <button onClick={onAdd} style={{ background: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>+ Aggiungi</button>
+      </div>
+    </div>
+  );
+}
+
+function SupplementCatalogBrowser({ favorites, onToggleFavorite, onPick, onManual, onClose }) {
+  const [query, setQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [sortBy, setSortBy] = useState('categoria');
+
+  const filtered = useMemo(() => {
+    let list = searchCatalog(query);
+    if (categoryFilter) list = list.filter(i => i.category === categoryFilter);
+    return sortCatalog(list, sortBy, favorites);
+  }, [query, categoryFilter, sortBy, favorites]);
+
+  const grouped = sortBy === 'categoria' ? groupByCategory(filtered) : null;
+
+  const inputStyle = { width: '100%', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '10px', padding: '10px 12px', color: 'white', fontSize: '13px', outline: 'none', boxSizing: 'border-box', fontFamily: 'inherit' };
+
+  return (
+    <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '16px', marginBottom: '14px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+        <div style={{ fontSize: '13px', fontWeight: 700 }}>Catalogo integratori</div>
+        <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#71717a', fontSize: '12px', cursor: 'pointer', padding: 0 }}>Chiudi</button>
+      </div>
+
+      <input style={{ ...inputStyle, marginBottom: '8px' }} placeholder="🔍 Cerca un integratore..." value={query} onChange={e => setQuery(e.target.value)} />
+      <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+        <select style={{ ...inputStyle, flex: 1 }} value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}>
+          <option value="">Tutte le categorie</option>
+          {SUPPLEMENT_CATEGORIES.map(c => <option key={c.id} value={c.id}>{c.icon} {c.label}</option>)}
+        </select>
+        <select style={{ ...inputStyle, flex: 1 }} value={sortBy} onChange={e => setSortBy(e.target.value)}>
+          {CATALOG_SORT_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+        </select>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div style={{ textAlign: 'center', padding: '20px', color: '#52525b', fontSize: '12px', fontStyle: 'italic' }}>Nessun risultato per "{query}"</div>
+      ) : grouped ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {grouped.map(([catId, catItems]) => (
+            <div key={catId}>
+              <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.15em', color: '#71717a', fontWeight: 'bold', marginBottom: '8px' }}>
+                {categoryIcon(catId)} {categoryLabel(catId)}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {catItems.map(item => (
+                  <CatalogRow key={item.id} item={item} isFavorite={favorites.has(item.id)} onToggleFavorite={() => onToggleFavorite(item.id)} onAdd={() => onPick(item)} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {filtered.map(item => (
+            <CatalogRow key={item.id} item={item} isFavorite={favorites.has(item.id)} onToggleFavorite={() => onToggleFavorite(item.id)} onAdd={() => onPick(item)} />
+          ))}
+        </div>
+      )}
+
+      <button onClick={onManual} style={{ width: '100%', marginTop: '14px', padding: '11px', borderRadius: '10px', border: '1px dashed #3f3f46', background: 'transparent', color: '#a1a1aa', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+        Non lo trovi? Aggiungi manualmente
+      </button>
+    </div>
+  );
+}
+
 function SupplementsSection({ athleteId }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [adding, setAdding] = useState(false);
+  const [mode, setMode] = useState('list'); // 'list' | 'catalog' | 'form'
   const [editingId, setEditingId] = useState(null);
+  const [pendingCatalogItem, setPendingCatalogItem] = useState(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const [favorites, setFavorites] = useState(() => loadFavoriteIds(athleteId));
 
   const load = async () => {
     if (!athleteId) { setLoading(false); return; }
@@ -480,6 +646,21 @@ function SupplementsSection({ athleteId }) {
 
   useEffect(() => { load(); }, [athleteId]);
 
+  const toggleFavorite = (catalogId) => {
+    setFavorites(prev => {
+      const next = new Set(prev);
+      if (next.has(catalogId)) next.delete(catalogId); else next.add(catalogId);
+      persistFavoriteIds(athleteId, next);
+      return next;
+    });
+  };
+
+  const openCatalog = () => setMode('catalog');
+  const pickCatalogItem = (item) => { setPendingCatalogItem(item); setMode('form'); };
+  const pickManual = () => { setPendingCatalogItem(null); setMode('form'); };
+  const startEdit = (it) => { setEditingId(it.id); setPendingCatalogItem(null); setMode('form'); };
+  const cancelForm = () => { setMode('list'); setEditingId(null); setPendingCatalogItem(null); };
+
   // Guardia sincrona anti-doppio-invio: savingRef (non lo state, che è asincrono) blocca un
   // secondo tap prima ancora del primo re-render, stesso pattern già usato altrove nell'app.
   const handleSave = async (values) => {
@@ -494,7 +675,7 @@ function SupplementsSection({ athleteId }) {
         alert('Salvataggio non riuscito, riprova.');
         return;
       }
-      setAdding(false); setEditingId(null);
+      setMode('list'); setEditingId(null); setPendingCatalogItem(null);
       await load();
     } finally {
       savingRef.current = false; setSaving(false);
@@ -507,46 +688,58 @@ function SupplementsSection({ athleteId }) {
     load();
   };
 
+  const editingItem = editingId ? items.find(i => i.id === editingId) : null;
+
   return (
     <div style={{ marginTop: '8px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
         <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', fontWeight: 'bold' }}>🧪 Integrazione</div>
-        {!adding && !editingId && (
-          <button onClick={() => setAdding(true)} style={{ background: 'none', border: '1px solid #3f3f46', color: '#ef4444', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>+ Aggiungi</button>
+        {mode === 'list' && (
+          <button onClick={openCatalog} style={{ background: 'none', border: '1px solid #3f3f46', color: '#ef4444', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>+ Aggiungi</button>
         )}
       </div>
 
-      {adding && <SupplementForm onSave={handleSave} onCancel={() => setAdding(false)} saving={saving} />}
+      {mode === 'catalog' && (
+        <SupplementCatalogBrowser favorites={favorites} onToggleFavorite={toggleFavorite} onPick={pickCatalogItem} onManual={pickManual} onClose={() => setMode('list')} />
+      )}
 
-      {loading ? (
+      {mode === 'form' && (
+        <SupplementForm initial={editingItem} catalogItem={pendingCatalogItem} onSave={handleSave} onCancel={cancelForm} saving={saving} />
+      )}
+
+      {mode === 'list' && (loading ? (
         <div style={{ textAlign: 'center', color: '#71717a', fontSize: '12px', padding: '16px' }}>Caricamento…</div>
-      ) : items.length === 0 && !adding ? (
+      ) : items.length === 0 ? (
         <div style={{ textAlign: 'center', padding: '24px 16px', border: '1px dashed #27272a', borderRadius: '14px', fontSize: '12px', color: '#52525b' }}>
           Nessun integratore inserito. Aggiungilo per ricevere consigli personalizzati dal Coach AI.
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {items.map(it => editingId === it.id ? (
-            <SupplementForm key={it.id} initial={it} saving={saving} onCancel={() => setEditingId(null)} onSave={handleSave} />
-          ) : (
+          {items.map(it => (
             <div key={it.id} style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '12px', padding: '12px 14px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div>
                   <div style={{ fontSize: '13px', fontWeight: 700 }}>{it.name}{it.brand ? ` · ${it.brand}` : ''}</div>
                   <div style={{ fontSize: '11px', color: '#71717a', marginTop: '2px' }}>
-                    {[it.dosage, (it.timing_slots && it.timing_slots.length > 0) ? it.timing_slots.map(timingSlotLabel).join(', ') : null, it.goal ? supplementGoalLabel(it.goal) : null].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
+                    {[
+                      it.dosage ? `${it.dosage}${it.dosage_unit ? ' ' + it.dosage_unit : ''}` : null,
+                      it.daily_intakes ? `${it.daily_intakes}x/giorno` : null,
+                      (it.timing_slots && it.timing_slots.length > 0) ? it.timing_slots.map(timingSlotLabel).join(', ') : null,
+                      it.goal ? supplementGoalLabel(it.goal) : null,
+                    ].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
                   </div>
+                  <div style={{ fontSize: '10px', color: '#52525b', marginTop: '2px' }}>{daysOfWeekSummary(it.days_of_week)}</div>
                   {it.side_effects && <div style={{ fontSize: '11px', color: '#f59e0b', marginTop: '4px' }}>⚠️ {it.side_effects}</div>}
                 </div>
                 <div style={{ display: 'flex', gap: '10px', flexShrink: 0, marginLeft: '10px' }}>
-                  <button onClick={() => { setEditingId(it.id); setAdding(false); }} style={{ background: 'none', border: 'none', color: '#a1a1aa', fontSize: '11px', cursor: 'pointer', padding: 0 }}>Modifica</button>
+                  <button onClick={() => startEdit(it)} style={{ background: 'none', border: 'none', color: '#a1a1aa', fontSize: '11px', cursor: 'pointer', padding: 0 }}>Modifica</button>
                   <button onClick={() => handleDelete(it.id)} style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '11px', cursor: 'pointer', padding: 0 }}>Elimina</button>
                 </div>
               </div>
             </div>
           ))}
         </div>
-      )}
+      ))}
       <div style={{ fontSize: '10px', color: '#52525b', marginTop: '12px', lineHeight: 1.5 }}>{SUPPLEMENT_DISCLAIMER}</div>
     </div>
   );
