@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Activity, AlertCircle } from 'lucide-react';
 import { supabase } from './supabase';
 import { styles } from './App.jsx';
-import { runCoachAdvisor, supplementGoalLabel } from './coachAdvisor.js';
+import { runCoachAdvisor, supplementGoalLabel, timingSlotLabel } from './coachAdvisor.js';
 
 const WINDOW_DAYS = 28;
 const FETCH_DAYS = 60; // finestra più ampia del calcolo: copre anche il periodo precedente per il trend
@@ -258,7 +258,7 @@ function CoachSupplementsCard({ athleteId }) {
               <div key={s.id} className="bg-zinc-950 border border-zinc-800 rounded-lg p-2.5">
                 <div className="text-xs font-bold text-white">{s.name}{s.brand ? ` · ${s.brand}` : ''}</div>
                 <div className="text-[11px] text-zinc-500 mt-0.5">
-                  {[s.dosage, s.timing, s.goal ? supplementGoalLabel(s.goal) : null].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
+                  {[s.dosage, (s.timing_slots && s.timing_slots.length > 0) ? s.timing_slots.map(timingSlotLabel).join(', ') : null, s.goal ? supplementGoalLabel(s.goal) : null].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
                 </div>
                 {s.side_effects && <div className="text-[11px] text-amber-400 mt-1">⚠️ {s.side_effects}</div>}
               </div>

@@ -11,7 +11,7 @@ import {
   computeTrainingLoad, generateRecommendations, computeMissingRequiredFields,
   computeDeloadPercent, suggestFoodsForNutrient, generateMealSuggestions,
   runCoachAdvisor, ACTIVITY_MULTIPLIERS, computeSupplementAdvice, SUPPLEMENT_DISCLAIMER,
-  supplementGoalLabel, recommendSupplements,
+  supplementGoalLabel, recommendSupplements, TIMING_SLOTS, isPreciseTime, timingSlotLabel,
 } from './coachAdvisor.js';
 
 const dstr = (daysAgo, from = Date.now()) => new Date(from - daysAgo * 86400000).toISOString().slice(0, 10);
@@ -862,11 +862,11 @@ describe('computeSupplementAdvice', () => {
 
   describe('magnesio', () => {
     it('assunto la mattina -> suggerisce di valutare la sera (miglioramento)', () => {
-      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Magnesio', timing: 'mattina' }] });
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Magnesio', timing_slots: ['mattina'] }] });
       expect(r.improvements.some(m => m.id === 'magnesio-timing')).toBe(true);
     });
     it('assunto la sera -> nessun avviso di timing', () => {
-      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Magnesio', timing: 'sera' }] });
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Magnesio', timing_slots: ['cena'] }] });
       expect(r.improvements.some(m => m.id === 'magnesio-timing')).toBe(false);
     });
   });
@@ -884,7 +884,7 @@ describe('computeSupplementAdvice', () => {
 
   describe('caffeina', () => {
     it('assunta la sera -> attenzione sul sonno', () => {
-      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Caffeina', timing: 'sera', dosage: '100mg' }] });
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Caffeina', timing_slots: ['cena'], dosage: '100mg' }] });
       expect(r.cautions.some(m => m.id === 'caffeina-timing-sera')).toBe(true);
     });
     it('dosaggio sopra 400mg -> attenzione', () => {
@@ -931,11 +931,11 @@ describe('computeSupplementAdvice', () => {
     const r = computeSupplementAdvice({
       age: 28, gender: 'F', weightKg: 62, proteinPerKg: 1.4, sessionsInWindow: 4,
       supplements: [
-        { name: 'Creatina', dosage: '5g', timing: 'mattina' },
+        { name: 'Creatina', dosage: '5g', timing_slots: ['mattina'] },
         { name: 'Whey protein', dosage: '30g' },
         { name: 'Omega 3', dosage: '500mg' },
         { name: 'Vitamina D', dosage: '2000ui' },
-        { name: 'Magnesio', timing: 'sera' },
+        { name: 'Magnesio', timing_slots: ['cena'] },
       ],
     });
     expect(r).not.toBeNull();
@@ -997,15 +997,15 @@ describe('computeSupplementAdvice', () => {
       expect(r.cautions.some(m => m.id === 'glutammina-dose-alta')).toBe(true);
     });
     it('ZMA: assunto la mattina -> suggerisce la sera', () => {
-      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'ZMA', timing: 'mattina' }] });
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'ZMA', timing_slots: ['mattina'] }] });
       expect(r.improvements.some(m => m.id === 'zma-timing')).toBe(true);
     });
     it('ZMA: assunto la sera -> nessun avviso di timing', () => {
-      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Zinco magnesio', timing: 'sera' }] });
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Zinco magnesio', timing_slots: ['cena'] }] });
       expect(r.improvements.some(m => m.id === 'zma-timing')).toBe(false);
     });
     it('regressione: "Zinco Magnesio B6" va classificato come ZMA, non come semplice magnesio (alias più specifico vince)', () => {
-      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Zinco Magnesio B6', timing: 'mattina' }] });
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Zinco Magnesio B6', timing_slots: ['mattina'] }] });
       expect(r.improvements.some(m => m.id === 'zma-timing')).toBe(true);
       expect(r.improvements.some(m => m.id === 'magnesio-timing')).toBe(false);
       expect(r.unrecognized.length).toBe(0);
@@ -1020,16 +1020,16 @@ describe('computeSupplementAdvice', () => {
       expect(r.positives.some(m => m.id === 'collagene-dose-ok')).toBe(true);
     });
     it('citrullina: dose bassa (<3g) -> miglioramento, timing non pre-workout -> consiglio', () => {
-      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Citrullina malato', dosage: '2g', timing: 'mattina' }] });
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Citrullina malato', dosage: '2g', timing_slots: ['mattina'] }] });
       expect(r.improvements.some(m => m.id === 'citrullina-dose-bassa')).toBe(true);
       expect(r.tips.some(m => m.id === 'citrullina-timing')).toBe(true);
     });
     it('citrullina: timing pre-workout -> nessun consiglio di timing', () => {
-      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Citrullina', dosage: '7g', timing: 'pre workout' }] });
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Citrullina', dosage: '7g', timing_slots: ['pre_workout'] }] });
       expect(r.tips.some(m => m.id === 'citrullina-timing')).toBe(false);
     });
     it('melatonina: assunta la mattina -> attenzione', () => {
-      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Melatonina', timing: 'mattina', dosage: '2mg' }] });
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Melatonina', timing_slots: ['mattina'], dosage: '2mg' }] });
       expect(r.cautions.some(m => m.id === 'melatonina-timing-mattina')).toBe(true);
     });
     it('melatonina: dose alta (>10mg) -> attenzione', () => {
@@ -1154,5 +1154,89 @@ describe('recommendSupplements', () => {
     expect(gated.disclaimer).toBe(SUPPLEMENT_DISCLAIMER);
     const full = recommendSupplements({ ...completeProfile('bulk'), existingSupplements: [] });
     expect(full.disclaimer).toBe(SUPPLEMENT_DISCLAIMER);
+  });
+});
+
+describe('orari di assunzione personalizzati (timingSlots)', () => {
+  it('TIMING_SLOTS espone i 9 momenti richiesti, in ordine', () => {
+    expect(TIMING_SLOTS.map(s => s.id)).toEqual([
+      'mattina', 'meta_mattina', 'pre_workout', 'durante_workout', 'post_workout',
+      'pranzo', 'pomeriggio', 'cena', 'prima_di_dormire',
+    ]);
+  });
+
+  it('isPreciseTime riconosce solo orari HH:MM validi', () => {
+    expect(isPreciseTime('18:30')).toBe(true);
+    expect(isPreciseTime('08:00')).toBe(true);
+    expect(isPreciseTime('23:59')).toBe(true);
+    expect(isPreciseTime('mattina')).toBe(false);
+    expect(isPreciseTime('25:00')).toBe(false);
+    expect(isPreciseTime('8:30')).toBe(false);
+    expect(isPreciseTime(null)).toBe(false);
+  });
+
+  it('timingSlotLabel: slot noto -> etichetta leggibile, orario preciso -> se stesso, id ignoto -> se stesso', () => {
+    expect(timingSlotLabel('post_workout')).toBe('Dopo l\'allenamento');
+    expect(timingSlotLabel('18:30')).toBe('18:30');
+    expect(timingSlotLabel('boh')).toBe('boh');
+  });
+
+  it('è possibile impostare più orari insieme per lo stesso integratore, senza crash', () => {
+    expect(() => computeSupplementAdvice({
+      age: 30, gender: 'M', weightKg: 80,
+      supplements: [{ name: 'Creatina', dosage: '5g', timing_slots: ['mattina', 'prima_di_dormire', '13:00'] }],
+    })).not.toThrow();
+  });
+
+  it('più integratori con orari diversi vengono gestiti indipendentemente', () => {
+    const r = computeSupplementAdvice({
+      age: 30, gender: 'M', weightKg: 80,
+      supplements: [
+        { name: 'Caffeina', dosage: '100mg', timing_slots: ['22:00'] },
+        { name: 'Melatonina', dosage: '2mg', timing_slots: ['mattina'] },
+      ],
+    });
+    expect(r.cautions.some(m => m.id === 'caffeina-timing-sera')).toBe(true);
+    expect(r.cautions.some(m => m.id === 'melatonina-timing-mattina')).toBe(true);
+  });
+
+  it('un orario preciso serale (22:00) attiva lo stesso avviso di un orario a slot fisso "sera"', () => {
+    const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Caffeina', dosage: '100mg', timing_slots: ['22:00'] }] });
+    expect(r.cautions.some(m => m.id === 'caffeina-timing-sera')).toBe(true);
+  });
+
+  it('un orario preciso mattutino (07:00) attiva l\'avviso melatonina-mattina', () => {
+    const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Melatonina', dosage: '2mg', timing_slots: ['07:00'] }] });
+    expect(r.cautions.some(m => m.id === 'melatonina-timing-mattina')).toBe(true);
+  });
+
+  describe('messaggio di conferma orario (il Coach AI legge e riusa gli orari)', () => {
+    it('nessun orario dichiarato -> nessun messaggio di conferma', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g' }] });
+      expect([...r.positives, ...r.improvements, ...r.tips, ...r.cautions].some(m => m.id === 'creatina-orario-scelto')).toBe(false);
+    });
+
+    it('creatina con orario preciso -> riprende l\'orario e ricorda la costanza (esempio 1 dalla richiesta)', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g', timing_slots: ['18:30'] }] });
+      const msg = r.tips.find(m => m.id === 'creatina-orario-scelto');
+      expect(msg).toBeTruthy();
+      expect(msg.message).toContain('18:30');
+      expect(msg.message).toContain('costante ogni giorno');
+    });
+
+    it('proteine dopo l\'allenamento con obiettivo massa -> conferma la coerenza con l\'obiettivo (esempio 2 dalla richiesta)', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Proteine whey', timing_slots: ['post_workout'], goal: 'massa' }] });
+      const msg = r.positives.find(m => m.id === 'proteine-orario-scelto');
+      expect(msg).toBeTruthy();
+      expect(msg.message).toContain('Dopo l\'allenamento');
+      expect(msg.message.toLowerCase()).toContain('compatibile con il tuo obiettivo');
+    });
+
+    it('proteine post-workout senza obiettivo dichiarato -> nessuna affermazione di coerenza inventata', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Proteine whey', timing_slots: ['post_workout'] }] });
+      const msg = r.tips.find(m => m.id === 'proteine-orario-scelto');
+      expect(msg).toBeTruthy();
+      expect(msg.message).not.toContain('compatibile');
+    });
   });
 });

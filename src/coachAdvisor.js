@@ -656,20 +656,53 @@ function parseDosage(text) {
   return { mg: value, iu: null };
 }
 
-const TIMING_KEYWORDS = {
-  mattina: ['mattina', 'colazione', 'risveglio'],
-  preWorkout: ['pre workout', 'pre-workout', 'prima allenamento', 'prima dell\'allenamento'],
-  postWorkout: ['post workout', 'post-workout', 'dopo allenamento', 'dopo l\'allenamento'],
-  sera: ['sera', 'cena'],
-  notte: ['notte', 'prima di dormire', 'prima di andare a letto'],
+// I momenti fissi selezionabili nel form "🧪 Integrazione", più eventuali orari precisi (HH:MM):
+// unica fonte di verità per UI e motore, come già per SUPPLEMENT_GOALS. Un integratore può avere
+// più voci contemporaneamente (es. mattina + prima di dormire, per uno split in due dosi).
+export const TIMING_SLOTS = [
+  { id: 'mattina', label: 'Mattina' },
+  { id: 'meta_mattina', label: 'Metà mattina' },
+  { id: 'pre_workout', label: 'Prima dell\'allenamento' },
+  { id: 'durante_workout', label: 'Durante l\'allenamento' },
+  { id: 'post_workout', label: 'Dopo l\'allenamento' },
+  { id: 'pranzo', label: 'Pranzo' },
+  { id: 'pomeriggio', label: 'Pomeriggio' },
+  { id: 'cena', label: 'Cena' },
+  { id: 'prima_di_dormire', label: 'Prima di dormire' },
+];
+const PRECISE_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+export function isPreciseTime(v) {
+  return typeof v === 'string' && PRECISE_TIME_RE.test(v);
+}
+export function timingSlotLabel(v) {
+  if (isPreciseTime(v)) return v;
+  return TIMING_SLOTS.find(s => s.id === v)?.label || v;
+}
+
+// Traduce ogni slot/orario dichiarato in una fascia semantica usata dalle regole di dosaggio/
+// timing sotto (che ragionano per fascia, non per singolo slot): un orario preciso viene
+// classificato in base all'ora del giorno, uno slot fisso si mappa direttamente. Restituisce un
+// Set (non un singolo valore) perché un integratore può avere più orari insieme.
+const SLOT_TO_BUCKET = {
+  mattina: 'mattina', meta_mattina: 'mattina',
+  pre_workout: 'preWorkout', durante_workout: 'workout', post_workout: 'postWorkout',
+  pranzo: 'pranzo', pomeriggio: 'pomeriggio', cena: 'sera', prima_di_dormire: 'notte',
 };
-function matchTiming(text) {
-  const n = normalizeSupplementText(text);
-  if (!n) return null;
-  for (const [key, kws] of Object.entries(TIMING_KEYWORDS)) {
-    if (kws.some(k => n.includes(k))) return key;
-  }
-  return null;
+function bucketForTimingSlots(timingSlots) {
+  const buckets = new Set();
+  (timingSlots || []).forEach(v => {
+    if (isPreciseTime(v)) {
+      const hour = parseInt(v.slice(0, 2), 10);
+      if (hour >= 5 && hour < 11) buckets.add('mattina');
+      else if (hour >= 11 && hour < 14) buckets.add('pranzo');
+      else if (hour >= 14 && hour < 18) buckets.add('pomeriggio');
+      else if (hour >= 18 && hour < 22) buckets.add('sera');
+      else buckets.add('notte');
+    } else if (SLOT_TO_BUCKET[v]) {
+      buckets.add(SLOT_TO_BUCKET[v]);
+    }
+  });
+  return buckets;
 }
 
 function suppMsg(bucket, id, message, basis) {
@@ -680,7 +713,7 @@ function suppMsg(bucket, id, message, basis) {
 // e il contesto già calcolato altrove nel motore (ctx: proteinPerKg dal diario, sessioni/settimana,
 // peso), mai dati ricalcolati qui in modo indipendente.
 const SUPPLEMENT_EVALUATORS = {
-  creatina(entry, ctx, dosage, timing) {
+  creatina(entry, ctx, dosage) {
     const out = [];
     if (dosage?.mg != null) {
       const grams = dosage.mg / 1000;
@@ -694,7 +727,7 @@ const SUPPLEMENT_EVALUATORS = {
     } else {
       out.push(suppMsg('consiglio', 'creatina-dose-mancante', 'Specifica il dosaggio giornaliero di creatina (es. "5g") per ricevere un riscontro più preciso.'));
     }
-    const notes = normalizeSupplementText(`${entry.timing || ''} ${entry.notes || ''}`);
+    const notes = normalizeSupplementText(entry.notes || '');
     if (/solo.*allenamento|giorni alterni|quando mi ricordo|non tutti i giorni|saltuari/.test(notes)) {
       out.push(suppMsg('miglioramento', 'creatina-costanza', 'La creatina agisce per saturazione progressiva: l\'assunzione quotidiana, inclusi i giorni di riposo, è generalmente più efficace di un uso saltuario.'));
     }
@@ -749,9 +782,9 @@ const SUPPLEMENT_EVALUATORS = {
     out.push(suppMsg('consiglio', 'vitd-timing', 'La vitamina D si assorbe meglio se assunta insieme a un pasto che contiene grassi.'));
     return out;
   },
-  magnesio(entry, ctx, dosage, timing) {
+  magnesio(entry, ctx, dosage, timingBuckets) {
     const out = [];
-    if (timing === 'mattina') {
+    if (timingBuckets.has('mattina')) {
       out.push(suppMsg('miglioramento', 'magnesio-timing', 'Il magnesio viene spesso assunto la sera per un possibile supporto al rilassamento e al sonno: potresti valutare di spostarne l\'assunzione.'));
     }
     out.push(suppMsg('consiglio', 'magnesio-forma', 'Il dosaggio realmente efficace dipende anche dalla forma chimica (es. bisglicinato, citrato, ossido): un professionista può aiutarti a valutare la forma più adatta a te.'));
@@ -766,9 +799,9 @@ const SUPPLEMENT_EVALUATORS = {
     }
     return out;
   },
-  caffeina(entry, ctx, dosage, timing) {
+  caffeina(entry, ctx, dosage, timingBuckets) {
     const out = [];
-    if (timing === 'sera' || timing === 'notte') {
+    if (timingBuckets.has('sera') || timingBuckets.has('notte')) {
       out.push(suppMsg('attenzione', 'caffeina-timing-sera', 'Assumere caffeina nel tardo pomeriggio/sera può generalmente interferire con la qualità del sonno, che è a sua volta importante per il recupero: potresti valutare di anticiparne l\'assunzione.'));
     }
     if (dosage?.mg != null) {
@@ -813,9 +846,9 @@ const SUPPLEMENT_EVALUATORS = {
     out.push(suppMsg('consiglio', 'glutammina-evidenze', 'Le evidenze sul beneficio della glutammina per la crescita muscolare in persone già allenate sono deboli: può essere più rilevante come supporto intestinale/immunitario nei periodi di carico di allenamento molto elevato.'));
     return out;
   },
-  zma(entry, ctx, dosage, timing) {
+  zma(entry, ctx, dosage, timingBuckets) {
     const out = [];
-    if (timing === 'mattina') {
+    if (timingBuckets.has('mattina')) {
       out.push(suppMsg('miglioramento', 'zma-timing', 'Lo ZMA (zinco-magnesio-B6) viene generalmente assunto la sera, lontano dai pasti contenenti calcio: potresti valutare di spostarne l\'assunzione.'));
     }
     out.push(suppMsg('consiglio', 'zma-evidenze', 'Le evidenze su ZMA come booster ormonale o di performance sono deboli in chi non ha una carenza di zinco o magnesio: resta comunque un modo comodo per coprire il fabbisogno di questi due minerali.'));
@@ -837,7 +870,7 @@ const SUPPLEMENT_EVALUATORS = {
     out.push(suppMsg('consiglio', 'collagene-vitc', 'Assumerlo insieme a una fonte di vitamina C può favorire la sintesi di collagene da parte dell\'organismo.'));
     return out;
   },
-  citrullina(entry, ctx, dosage, timing) {
+  citrullina(entry, ctx, dosage, timingBuckets) {
     const out = [];
     if (dosage?.mg != null) {
       const grams = dosage.mg / 1000;
@@ -849,14 +882,14 @@ const SUPPLEMENT_EVALUATORS = {
         out.push(suppMsg('positivo', 'citrullina-dose-ok', `Il dosaggio dichiarato (~${grams}g/giorno) rientra nel range comunemente usato (6-8g/giorno).`, { grams }));
       }
     }
-    if (timing !== 'preWorkout') {
+    if (!timingBuckets.has('preWorkout')) {
       out.push(suppMsg('consiglio', 'citrullina-timing', 'Viene generalmente assunta 30-60 minuti prima dell\'allenamento per il massimo effetto su pump e performance.'));
     }
     return out;
   },
-  melatonina(entry, ctx, dosage, timing) {
+  melatonina(entry, ctx, dosage, timingBuckets) {
     const out = [];
-    if (timing === 'mattina') {
+    if (timingBuckets.has('mattina')) {
       out.push(suppMsg('attenzione', 'melatonina-timing-mattina', 'Assumere melatonina al mattino può disallineare il ritmo circadiano invece di supportarlo: è pensata per l\'assunzione serale, generalmente 30-60 minuti prima di dormire.'));
     }
     if (dosage?.mg != null && dosage.mg > 10) {
@@ -882,6 +915,29 @@ const SUPPLEMENT_EVALUATORS = {
 // Riflette quanti dati concreti hanno davvero guidato i consigli: profilo plausibile + quota di
 // integratori riconosciuti + quota di dosaggi leggibili dal testo libero. Mai "alta" affidabilità
 // su un'analisi fatta perlopiù di testo non riconosciuto o non interpretabile.
+// Frase di riepilogo che riprende testualmente gli orari scelti dal cliente, per mostrare che il
+// Coach AI li ha davvero letti — non solo salvati — seguita da un unico "remark" finale. Il remark
+// resta un generico promemoria sulla costanza, tranne per le poche combinazioni sostanza+orario+
+// obiettivo su cui esiste un'indicazione specifica reale (mai un'affermazione inventata su una
+// combinazione non verificata).
+function timingAcknowledgmentRemark(key, timingBuckets, goal) {
+  if (key === 'proteine' && timingBuckets.has('postWorkout') && goal) {
+    return { bucket: 'positivo', text: `Questa scelta è generalmente compatibile con il tuo obiettivo di ${supplementGoalLabel(goal).toLowerCase()}.` };
+  }
+  if (key === 'creatina') {
+    return { bucket: 'consiglio', text: 'Ricordati di mantenerne un\'assunzione costante ogni giorno.' };
+  }
+  return { bucket: 'consiglio', text: 'La costanza nel seguire questo orario ogni giorno è generalmente più importante del momento esatto scelto.' };
+}
+function timingAcknowledgmentMessage(key, entry, timingBuckets, goal) {
+  const slots = entry.timing_slots;
+  if (!slots || slots.length === 0) return null;
+  const label = slots.map(timingSlotLabel).join(' e ');
+  const name = SUPPLEMENT_DISPLAY_NAMES[key] || entry.name;
+  const remark = timingAcknowledgmentRemark(key, timingBuckets, goal);
+  return suppMsg(remark.bucket, `${key}-orario-scelto`, `Hai impostato ${name} per: ${label}. ${remark.text}`, { timingSlots: slots });
+}
+
 function computeSupplementReliability({ hasProfile, recognizedCount, totalCount, parseableDosageCount }) {
   if (totalCount === 0) return null;
   if (recognizedCount === 0) return 'bassa';
@@ -918,9 +974,11 @@ export function computeSupplementAdvice({ age, gender, weightKg, supplements, pr
     recognizedCount++;
     const dosage = parseDosage(entry.dosage);
     if (dosage) parseableDosageCount++;
-    const timing = matchTiming(entry.timing);
-    const entryMessages = SUPPLEMENT_EVALUATORS[key](entry, ctx, dosage, timing).map(m => ({ ...m, supplement: entry.name }));
+    const timingBuckets = bucketForTimingSlots(entry.timing_slots);
+    const entryMessages = SUPPLEMENT_EVALUATORS[key](entry, ctx, dosage, timingBuckets).map(m => ({ ...m, supplement: entry.name }));
     messages.push(...entryMessages);
+    const timingMsg = timingAcknowledgmentMessage(key, entry, timingBuckets, entry.goal);
+    if (timingMsg) messages.push({ ...timingMsg, supplement: entry.name });
     const goalMsg = checkGoalCoherence(key, entry.goal);
     if (goalMsg) messages.push({ ...goalMsg, supplement: entry.name });
     if (entry.side_effects && entry.side_effects.trim()) {

@@ -227,7 +227,7 @@ function SupplementAdviceCard({ athleteId, profile, supplements, vitals, protein
         // per questo un avviso non bloccante invece di un alert che nasconderebbe il risultato.
         const { error } = await supabase.from('supplement_analyses').insert({
           athlete_id: athleteId,
-          snapshot: supplements.map(s => ({ name: s.name, brand: s.brand, dosage: s.dosage, timing: s.timing, goal: s.goal })),
+          snapshot: supplements.map(s => ({ name: s.name, brand: s.brand, dosage: s.dosage, timingSlots: s.timing_slots, goal: s.goal })),
           advice: result,
           reliability: result.reliability,
         });

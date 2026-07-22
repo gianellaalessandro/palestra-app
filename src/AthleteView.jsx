@@ -2,7 +2,7 @@ import React, { useContext, useState, useEffect, useMemo, useRef, Suspense, lazy
 import { UserContext } from './AuthGate.jsx';
 import { supabase } from './supabase.js';
 import { X, Plus, Save } from 'lucide-react';
-import { computeRecoveryScore, computeDeloadPercent, SUPPLEMENT_DISCLAIMER, SUPPLEMENT_GOALS, supplementGoalLabel } from './coachAdvisor.js';
+import { computeRecoveryScore, computeDeloadPercent, SUPPLEMENT_DISCLAIMER, SUPPLEMENT_GOALS, supplementGoalLabel, TIMING_SLOTS, timingSlotLabel } from './coachAdvisor.js';
 
 const DietTracker = lazy(() => import('./DietTracker.jsx'));
 const AthleteAdvisorView = lazy(() => import('./AthleteAdvisorView.jsx'));
@@ -383,7 +383,8 @@ function SupplementForm({ initial, onSave, onCancel, saving }) {
   const [name, setName] = useState(initial?.name || '');
   const [brand, setBrand] = useState(initial?.brand || '');
   const [dosage, setDosage] = useState(initial?.dosage || '');
-  const [timing, setTiming] = useState(initial?.timing || '');
+  const [timingSlots, setTimingSlots] = useState(initial?.timing_slots || []);
+  const [preciseTimeInput, setPreciseTimeInput] = useState('');
   const [goal, setGoal] = useState(initial?.goal || '');
   const [sideEffects, setSideEffects] = useState(initial?.side_effects || '');
   const [notes, setNotes] = useState(initial?.notes || '');
@@ -391,12 +392,48 @@ function SupplementForm({ initial, onSave, onCancel, saving }) {
   const inputStyle = { width: '100%', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '10px', padding: '10px 12px', color: 'white', fontSize: '13px', outline: 'none', boxSizing: 'border-box', marginBottom: '10px', fontFamily: 'inherit' };
   const canSave = name.trim().length > 0 && !saving;
 
+  const toggleSlot = (id) => setTimingSlots(prev => prev.includes(id) ? prev.filter(s => s !== id) : [...prev, id]);
+  const addPreciseTime = () => {
+    if (!preciseTimeInput || timingSlots.includes(preciseTimeInput)) return;
+    setTimingSlots(prev => [...prev, preciseTimeInput]);
+    setPreciseTimeInput('');
+  };
+  const removeTiming = (v) => setTimingSlots(prev => prev.filter(s => s !== v));
+
   return (
     <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '16px', marginBottom: '14px' }}>
       <input style={inputStyle} placeholder="Integratore (es. Creatina monoidrato)*" value={name} onChange={e => setName(e.target.value)} />
       <input style={inputStyle} placeholder="Marca (facoltativo)" value={brand} onChange={e => setBrand(e.target.value)} />
       <input style={inputStyle} placeholder="Dosaggio giornaliero (es. 5g)" value={dosage} onChange={e => setDosage(e.target.value)} />
-      <input style={inputStyle} placeholder="Orario di assunzione (es. mattina, post workout)" value={timing} onChange={e => setTiming(e.target.value)} />
+
+      <div style={{ fontSize: '11px', color: '#71717a', marginBottom: '6px' }}>Orario/i di assunzione (facoltativo, puoi sceglierne più di uno)</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+        {TIMING_SLOTS.map(slot => (
+          <button key={slot.id} type="button" onClick={() => toggleSlot(slot.id)}
+            style={{ padding: '6px 10px', borderRadius: '8px', border: timingSlots.includes(slot.id) ? '1px solid #ef4444' : '1px solid #3f3f46', background: timingSlots.includes(slot.id) ? 'rgba(239,68,68,0.15)' : 'transparent', color: timingSlots.includes(slot.id) ? '#ef4444' : '#a1a1aa', fontSize: '11px', fontWeight: 600, cursor: 'pointer' }}>
+            {slot.label}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: '6px', marginBottom: '10px' }}>
+        <input type="time" value={preciseTimeInput} onChange={e => setPreciseTimeInput(e.target.value)}
+          style={{ ...inputStyle, marginBottom: 0, flex: 1 }} />
+        <button type="button" onClick={addPreciseTime} disabled={!preciseTimeInput}
+          style={{ padding: '0 16px', borderRadius: '10px', border: '1px solid #3f3f46', background: 'transparent', color: preciseTimeInput ? '#ef4444' : '#52525b', fontWeight: 700, fontSize: '13px', cursor: preciseTimeInput ? 'pointer' : 'default' }}>
+          + Aggiungi
+        </button>
+      </div>
+      {timingSlots.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
+          {timingSlots.map(v => (
+            <div key={v} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 8px', borderRadius: '8px', background: '#09090b', border: '1px solid #27272a', fontSize: '11px', color: '#d4d4d8' }}>
+              {timingSlotLabel(v)}
+              <button type="button" onClick={() => removeTiming(v)} style={{ background: 'none', border: 'none', color: '#71717a', cursor: 'pointer', padding: 0, fontSize: '13px', lineHeight: 1 }}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
+
       <select style={inputStyle} value={goal} onChange={e => setGoal(e.target.value)}>
         <option value="">Obiettivo principale (facoltativo)</option>
         {SUPPLEMENT_GOALS.map(g => <option key={g.id} value={g.id}>{g.label}</option>)}
@@ -408,7 +445,7 @@ function SupplementForm({ initial, onSave, onCancel, saving }) {
         <button
           onClick={() => onSave({
             name: name.trim(), brand: brand.trim() || null, dosage: dosage.trim() || null,
-            timing: timing.trim() || null, goal: goal || null,
+            timing_slots: timingSlots, goal: goal || null,
             side_effects: sideEffects.trim() || null, notes: notes.trim() || null,
           })}
           disabled={!canSave}
@@ -497,7 +534,7 @@ function SupplementsSection({ athleteId }) {
                 <div>
                   <div style={{ fontSize: '13px', fontWeight: 700 }}>{it.name}{it.brand ? ` · ${it.brand}` : ''}</div>
                   <div style={{ fontSize: '11px', color: '#71717a', marginTop: '2px' }}>
-                    {[it.dosage, it.timing, it.goal ? supplementGoalLabel(it.goal) : null].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
+                    {[it.dosage, (it.timing_slots && it.timing_slots.length > 0) ? it.timing_slots.map(timingSlotLabel).join(', ') : null, it.goal ? supplementGoalLabel(it.goal) : null].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
                   </div>
                   {it.side_effects && <div style={{ fontSize: '11px', color: '#f59e0b', marginTop: '4px' }}>⚠️ {it.side_effects}</div>}
                 </div>
