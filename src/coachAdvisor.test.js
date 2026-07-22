@@ -10,7 +10,7 @@ import {
   assessLoggingReliability, computeAdherenceScore, computeRecoveryScore,
   computeTrainingLoad, generateRecommendations, computeMissingRequiredFields,
   computeDeloadPercent, suggestFoodsForNutrient, generateMealSuggestions,
-  runCoachAdvisor, ACTIVITY_MULTIPLIERS,
+  runCoachAdvisor, ACTIVITY_MULTIPLIERS, computeSupplementAdvice, SUPPLEMENT_DISCLAIMER,
 } from './coachAdvisor.js';
 
 const dstr = (daysAgo, from = Date.now()) => new Date(from - daysAgo * 86400000).toISOString().slice(0, 10);
@@ -770,5 +770,176 @@ describe('runCoachAdvisor: integrazione completa', () => {
       measurements: [{ date: dstr(0), weight: 65, height: 165 }, { date: dstr(25), weight: 66, height: 165 }, { date: dstr(10), weight: 65.5, height: 165 }],
       foodLogRows: [], workoutSessions: [], checkIns: [], activeWorkout: null,
     })).not.toThrow();
+  });
+});
+
+describe('computeSupplementAdvice', () => {
+  it('nessun integratore -> null (niente da analizzare)', () => {
+    expect(computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [] })).toBeNull();
+    expect(computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: null })).toBeNull();
+    expect(computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: '' }, { name: '   ' }] })).toBeNull();
+  });
+
+  it('disclaimer sempre presente in ogni risultato', () => {
+    const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g' }] });
+    expect(r.disclaimer).toBe(SUPPLEMENT_DISCLAIMER);
+  });
+
+  describe('creatina', () => {
+    it('dosaggio nel range di mantenimento (3-5g) -> positivo', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina monoidrato', dosage: '5g' }] });
+      expect(r.positives.some(m => m.id === 'creatina-dose-ok')).toBe(true);
+    });
+    it('dosaggio basso (<2g) -> miglioramento', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '1g' }] });
+      expect(r.improvements.some(m => m.id === 'creatina-dose-bassa')).toBe(true);
+    });
+    it('dosaggio alto (>10g) -> attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '20g' }] });
+      expect(r.cautions.some(m => m.id === 'creatina-dose-alta')).toBe(true);
+    });
+    it('dosaggio non parsabile -> consiglio di specificarlo, nessun giudizio inventato', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: 'un cucchiaino' }] });
+      expect(r.tips.some(m => m.id === 'creatina-dose-mancante')).toBe(true);
+      expect(r.positives.some(m => m.id === 'creatina-dose-ok')).toBe(false);
+      expect(r.improvements.some(m => m.id === 'creatina-dose-bassa')).toBe(false);
+    });
+    it('uso saltuario dichiarato in note/timing -> segnala la costanza come miglioramento', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g', notes: 'solo nei giorni di allenamento' }] });
+      expect(r.improvements.some(m => m.id === 'creatina-costanza')).toBe(true);
+    });
+    it('uso quotidiano dichiarato -> nessun avviso di costanza', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g', notes: 'tutti i giorni a colazione' }] });
+      expect(r.improvements.some(m => m.id === 'creatina-costanza')).toBe(false);
+    });
+  });
+
+  describe('proteine', () => {
+    it('proteinPerKg sotto il range -> positivo (integratore utile)', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, proteinPerKg: 1.2, supplements: [{ name: 'Proteine whey' }] });
+      expect(r.positives.some(m => m.id === 'proteine-utili')).toBe(true);
+    });
+    it('proteinPerKg già nel range -> consiglio "già coperte", non un caution', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, proteinPerKg: 1.9, supplements: [{ name: 'Whey protein' }] });
+      expect(r.tips.some(m => m.id === 'proteine-gia-coperte')).toBe(true);
+      expect(r.cautions.length).toBe(0);
+    });
+  });
+
+  describe('aminoacidi', () => {
+    it('proteine totali già adeguate -> segnala ridondanza (miglioramento)', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, proteinPerKg: 2.0, supplements: [{ name: 'BCAA' }] });
+      expect(r.improvements.some(m => m.id === 'aminoacidi-ridondanti')).toBe(true);
+    });
+    it('proteine totali insufficienti/non note -> consiglio positivo sull\'uso', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Aminoacidi essenziali EAA' }] });
+      expect(r.tips.some(m => m.id === 'aminoacidi-utili')).toBe(true);
+    });
+  });
+
+  describe('omega3', () => {
+    it('dosaggio basso (<200mg) -> miglioramento', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Omega 3', dosage: '100mg' }] });
+      expect(r.improvements.some(m => m.id === 'omega3-dose-bassa')).toBe(true);
+    });
+    it('dosaggio molto alto (>3000mg) -> attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Olio di pesce', dosage: '4g' }] });
+      expect(r.cautions.some(m => m.id === 'omega3-dose-alta')).toBe(true);
+    });
+  });
+
+  describe('vitaminaD', () => {
+    it('dosaggio in UI sopra 4000 -> attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Vitamina D', dosage: '5000ui' }] });
+      expect(r.cautions.some(m => m.id === 'vitd-dose-alta')).toBe(true);
+    });
+    it('dosaggio nel range di mantenimento -> positivo', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Vitamina D3', dosage: '2000ui' }] });
+      expect(r.positives.some(m => m.id === 'vitd-dose-ok')).toBe(true);
+    });
+  });
+
+  describe('magnesio', () => {
+    it('assunto la mattina -> suggerisce di valutare la sera (miglioramento)', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Magnesio', timing: 'mattina' }] });
+      expect(r.improvements.some(m => m.id === 'magnesio-timing')).toBe(true);
+    });
+    it('assunto la sera -> nessun avviso di timing', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Magnesio', timing: 'sera' }] });
+      expect(r.improvements.some(m => m.id === 'magnesio-timing')).toBe(false);
+    });
+  });
+
+  describe('elettroliti', () => {
+    it('bassa frequenza di allenamento -> consiglio, non caution', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, sessionsInWindow: 1, supplements: [{ name: 'Elettroliti' }] });
+      expect(r.tips.some(m => m.id === 'elettroliti-frequenza-bassa')).toBe(true);
+    });
+    it('alta frequenza -> consiglio generico di utilità', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, sessionsInWindow: 5, supplements: [{ name: 'Sali minerali' }] });
+      expect(r.tips.some(m => m.id === 'elettroliti-utili')).toBe(true);
+    });
+  });
+
+  describe('caffeina', () => {
+    it('assunta la sera -> attenzione sul sonno', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Caffeina', timing: 'sera', dosage: '100mg' }] });
+      expect(r.cautions.some(m => m.id === 'caffeina-timing-sera')).toBe(true);
+    });
+    it('dosaggio sopra 400mg -> attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Caffeina', dosage: '500mg' }] });
+      expect(r.cautions.some(m => m.id === 'caffeina-dose-alta')).toBe(true);
+    });
+    it('dosaggio sopra 6mg/kg ma sotto 400mg assoluti -> attenzione per kg', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 50, supplements: [{ name: 'Pre workout', dosage: '350mg' }] });
+      expect(r.cautions.some(m => m.id === 'caffeina-dose-alta-perkg')).toBe(true);
+    });
+    it('dosaggio moderato -> positivo', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Caffeina', dosage: '150mg' }] });
+      expect(r.positives.some(m => m.id === 'caffeina-dose-ok')).toBe(true);
+    });
+  });
+
+  it('effetti indesiderati segnalati dal cliente -> sempre in cautions, qualunque sostanza', () => {
+    const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g', sideEffects: 'gonfiore addominale' }] });
+    expect(r.cautions.some(m => m.id === 'creatina-effetti-segnalati')).toBe(true);
+  });
+
+  it('nome non riconosciuto -> finisce in unrecognized, nessun consiglio inventato', () => {
+    const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'PolvereMagicaXYZ', dosage: '10g' }] });
+    expect(r.unrecognized).toContain('PolvereMagicaXYZ');
+    expect(r.positives.length + r.improvements.length + r.tips.length + r.cautions.length).toBe(0);
+  });
+
+  describe('reliability', () => {
+    it('profilo completo + integratore riconosciuto + dosaggio leggibile -> alta', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g' }] });
+      expect(r.reliability).toBe('alta');
+    });
+    it('nessun integratore riconosciuto -> bassa', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'XYZ sconosciuto' }] });
+      expect(r.reliability).toBe('bassa');
+    });
+    it('profilo mancante ma integratore riconosciuto senza dosaggio parsabile -> media', () => {
+      const r = computeSupplementAdvice({ age: null, gender: null, weightKg: null, supplements: [{ name: 'Creatina', dosage: 'boh' }] });
+      expect(r.reliability).toBe('media');
+    });
+  });
+
+  it('molteplici integratori insieme non causano crash e restituiscono consigli per ciascuno', () => {
+    const r = computeSupplementAdvice({
+      age: 28, gender: 'F', weightKg: 62, proteinPerKg: 1.4, sessionsInWindow: 4,
+      supplements: [
+        { name: 'Creatina', dosage: '5g', timing: 'mattina' },
+        { name: 'Whey protein', dosage: '30g' },
+        { name: 'Omega 3', dosage: '500mg' },
+        { name: 'Vitamina D', dosage: '2000ui' },
+        { name: 'Magnesio', timing: 'sera' },
+      ],
+    });
+    expect(r).not.toBeNull();
+    expect(r.unrecognized.length).toBe(0);
+    const bySupplement = new Set([...r.positives, ...r.improvements, ...r.tips, ...r.cautions].map(m => m.supplement));
+    expect(bySupplement.size).toBeGreaterThanOrEqual(4);
   });
 });

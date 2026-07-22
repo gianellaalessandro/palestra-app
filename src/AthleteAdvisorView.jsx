@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from './supabase.js';
-import { runCoachAdvisor } from './coachAdvisor.js';
+import { runCoachAdvisor, resolveVitals, computeSupplementAdvice } from './coachAdvisor.js';
 
 const WINDOW_DAYS = 28;
 const FETCH_DAYS = 60; // finestra più ampia del calcolo: copre anche il periodo precedente per il trend
@@ -25,24 +25,27 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
   const [workoutSessions, setWorkoutSessions] = useState([]);
   const [checkIns, setCheckIns] = useState([]);
   const [activeWorkout, setActiveWorkout] = useState(null);
+  const [supplements, setSupplements] = useState([]);
 
   useEffect(() => {
     if (!athleteId) { setLoading(false); return; }
     let cancelled = false;
     const load = async () => {
       const since = new Date(Date.now() - FETCH_DAYS * 86400000).toISOString().slice(0, 10);
-      const [{ data: meas }, { data: log }, { data: sess }, { data: ci }, { data: wk }] = await Promise.all([
+      const [{ data: meas }, { data: log }, { data: sess }, { data: ci }, { data: wk }, { data: supp }] = await Promise.all([
         supabase.from('measurements').select('*').eq('athlete_id', athleteId).order('date', { ascending: false }),
         supabase.from('food_log').select('*').eq('user_id', athleteId).gte('log_date', since).order('log_date', { ascending: true }),
         supabase.from('workout_sessions').select('*').eq('athlete_id', athleteId).gte('date', since),
         supabase.from('check_ins').select('*').eq('athlete_id', athleteId).order('date', { ascending: false }).limit(30),
         supabase.from('workouts').select('*').eq('athlete_id', athleteId).order('created_at', { ascending: false }),
+        supabase.from('supplements').select('*').eq('athlete_id', athleteId).order('created_at', { ascending: false }),
       ]);
       if (cancelled) return;
       setMeasurements(meas || []);
       setFoodLogRows(log || []);
       setWorkoutSessions(sess || []);
       setCheckIns(ci || []);
+      setSupplements(supp || []);
       const now = Date.now();
       const active = (wk || []).filter(w => !w.expires_at || new Date(w.expires_at).getTime() > now);
       // Stesso criterio di scelta di CoachAdvisorTab.jsx (ordina per updated_at/created_at più
@@ -60,6 +63,7 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
       .on('postgres_changes', { event: '*', schema: 'public', table: 'workout_sessions', filter: `athlete_id=eq.${athleteId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'check_ins', filter: `athlete_id=eq.${athleteId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'workouts', filter: `athlete_id=eq.${athleteId}` }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplements', filter: `athlete_id=eq.${athleteId}` }, load)
       .subscribe();
     return () => { cancelled = true; supabase.removeChannel(channel); };
   }, [athleteId]);
@@ -68,6 +72,16 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
     if (loading) return null;
     return runCoachAdvisor({ profile, measurements, foodLogRows, workoutSessions, checkIns, activeWorkout, windowDays: WINDOW_DAYS });
   }, [loading, profile, measurements, foodLogRows, workoutSessions, checkIns, activeWorkout]);
+
+  // I consigli sull'integrazione non dipendono dal gate di conferma obiettivo (result?.needsGoalConfirmation):
+  // per esplicita richiesta devono restare disponibili anche a chi non ha una scheda attiva o un
+  // piano alimentare confermato. proteinPerKg/sessionsInWindow arrivano da `result` solo se già
+  // calcolati lì (mai ricalcolati qui in modo indipendente), altrimenti restano undefined e il
+  // motore di computeSupplementAdvice degrada in modo pulito.
+  const vitals = useMemo(() => resolveVitals({ profile, measurements }), [profile, measurements]);
+  const proteinPerKg = (result?.intake?.avgProtein != null && vitals.weightKg > 0)
+    ? Math.round((result.intake.avgProtein / vitals.weightKg) * 100) / 100 : null;
+  const sessionsInWindow = result?.trainingLoad?.sessionsInWindow ?? null;
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#09090b', color: 'white', fontFamily: 'Manrope, sans-serif', zIndex: 50, overflowY: 'auto', paddingBottom: '60px' }}>
@@ -143,7 +157,119 @@ export default function AthleteAdvisorView({ athleteId, profile, onClose, onOpen
             </div>
           </div>
         )}
+
+        {!loading && (
+          <SupplementAdviceCard
+            athleteId={athleteId}
+            supplements={supplements}
+            vitals={vitals}
+            proteinPerKg={proteinPerKg}
+            sessionsInWindow={sessionsInWindow}
+          />
+        )}
       </div>
+    </div>
+  );
+}
+
+const BUCKET_SECTIONS = [
+  { key: 'positives', title: '✅ Cosa stai facendo bene' },
+  { key: 'improvements', title: '💡 Cosa potresti migliorare' },
+  { key: 'tips', title: '🧭 Suggerimenti pratici' },
+  { key: 'cautions', title: '⚠️ Eventuali attenzioni' },
+];
+const RELIABILITY_LABELS = { alta: 'Alta', media: 'Media', bassa: 'Bassa' };
+
+// Card indipendente dal resto del Coach AI (niente gate su obiettivo/scheda): l'atleta preme
+// "Analizza", il motore deterministico di coachAdvisor.js valuta gli integratori dichiarati nella
+// sezione Misure → 🧪 Integrazione, e ogni analisi viene salvata come riga immutabile in
+// supplement_analyses — è così che nasce lo storico che il coach può poi consultare.
+function SupplementAdviceCard({ athleteId, supplements, vitals, proteinPerKg, sessionsInWindow }) {
+  const [advice, setAdvice] = useState(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+  const analyzingRef = useRef(false);
+
+  const analizza = async () => {
+    if (analyzingRef.current) return;
+    analyzingRef.current = true; setAnalyzing(true);
+    setHistoryError(false);
+    try {
+      const result = computeSupplementAdvice({
+        age: vitals.age, gender: vitals.gender, weightKg: vitals.weightKg,
+        proteinPerKg, sessionsInWindow, supplements,
+      });
+      setAdvice(result);
+      if (result) {
+        // Il consiglio sopra resta valido anche se questo insert fallisce: è solo lo storico
+        // consultabile dal coach a non aggiornarsi, non l'analisi appena mostrata all'atleta —
+        // per questo un avviso non bloccante invece di un alert che nasconderebbe il risultato.
+        const { error } = await supabase.from('supplement_analyses').insert({
+          athlete_id: athleteId,
+          snapshot: supplements.map(s => ({ name: s.name, brand: s.brand, dosage: s.dosage, timing: s.timing, goal: s.goal })),
+          advice: result,
+          reliability: result.reliability,
+        });
+        if (error) { console.error('Errore salvataggio analisi integrazione:', error); setHistoryError(true); }
+      }
+    } finally {
+      analyzingRef.current = false; setAnalyzing(false);
+    }
+  };
+
+  return (
+    <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '18px', marginTop: '16px' }}>
+      <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', marginBottom: '10px', fontWeight: 'bold' }}>🧪 Integrazione</div>
+
+      {supplements.length === 0 ? (
+        <div style={{ fontSize: '12px', color: '#71717a', lineHeight: 1.6 }}>
+          Non hai ancora inserito integratori. Vai su <b>Misure</b> per aggiungerli e ricevere consigli personalizzati.
+        </div>
+      ) : (
+        <>
+          <div style={{ fontSize: '12px', color: '#a1a1aa', marginBottom: '14px', lineHeight: 1.5 }}>
+            {supplements.length} integrat{supplements.length === 1 ? 'ore dichiarato' : 'ori dichiarati'}. Analizza per ricevere consigli educativi personalizzati.
+          </div>
+          <button onClick={analizza} disabled={analyzing}
+            style={{ width: '100%', padding: '13px', borderRadius: '10px', border: 'none', background: '#ef4444', color: 'white', fontWeight: 'bold', fontSize: '13px', cursor: analyzing ? 'default' : 'pointer', opacity: analyzing ? 0.6 : 1, marginBottom: advice ? '16px' : 0 }}>
+            {analyzing ? 'Analisi in corso…' : 'Analizza la mia integrazione'}
+          </button>
+
+          {advice && (
+            <div>
+              {advice.reliability && (
+                <div style={{ fontSize: '11px', color: '#71717a', marginBottom: '12px' }}>
+                  Livello di affidabilità del consiglio: <b style={{ color: 'white' }}>{RELIABILITY_LABELS[advice.reliability] || advice.reliability}</b>
+                </div>
+              )}
+              {BUCKET_SECTIONS.map(({ key, title }) => advice[key] && advice[key].length > 0 && (
+                <div key={key} style={{ marginBottom: '14px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#d4d4d8', marginBottom: '6px' }}>{title}</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {advice[key].map((m, i) => (
+                      <div key={i} style={{ fontSize: '12px', color: '#a1a1aa', lineHeight: 1.5, background: '#09090b', border: '1px solid #27272a', borderRadius: '8px', padding: '8px 10px' }}>
+                        {m.supplement && <span style={{ color: '#71717a' }}>{m.supplement}: </span>}
+                        {m.message}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {advice.unrecognized.length > 0 && (
+                <div style={{ fontSize: '11px', color: '#52525b', marginBottom: '10px', lineHeight: 1.5 }}>
+                  Non ancora coperti da queste regole: {advice.unrecognized.join(', ')}. Parlane con il tuo coach o un professionista.
+                </div>
+              )}
+              {historyError && (
+                <div style={{ fontSize: '11px', color: '#f59e0b', marginBottom: '10px', lineHeight: 1.5 }}>
+                  ⚠️ Il consiglio qui sopra è corretto, ma non è stato possibile salvarlo nello storico. Riprova più tardi se vuoi che il tuo coach lo veda in cronologia.
+                </div>
+              )}
+              <div style={{ fontSize: '10px', color: '#52525b', lineHeight: 1.5, marginTop: '4px' }}>{advice.disclaimer}</div>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

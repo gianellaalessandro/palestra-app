@@ -526,17 +526,265 @@ export function computeMissingRequiredFields({ weightKg, heightCm, age, gender, 
   return missing;
 }
 
+// ---------- CONSIGLI INTEGRAZIONE (educativi, mai prescrittivi) ----------
+// Motore a regole per gli integratori sportivi più comuni. Copre solo le sostanze esplicitamente
+// elencate in SUPPLEMENT_ALIASES: per qualunque altro nome scritto dal cliente non viene generato
+// alcun consiglio specifico (finisce in `unrecognized`) — stessa filosofia del resto del file, mai
+// un suggerimento su una sostanza che il motore non conosce davvero. Disponibile anche senza
+// scheda di allenamento o piano alimentare: usa i dati del profilo/diario se ci sono, altrimenti
+// resta comunque utile con consigli educativi generici. Non è un database clinico di interazioni
+// farmacologiche: linguaggio sempre prudente ("potresti valutare…", "generalmente…") e mai
+// un'indicazione medica o una modifica di dosaggio prescrittiva.
+export const SUPPLEMENT_DISCLAIMER = 'I consigli forniti da Coach AI sono a scopo informativo e non costituiscono prescrizioni mediche, nutrizionali o farmacologiche. Per dubbi specifici o condizioni di salute particolari, rivolgiti sempre al tuo medico o a un professionista qualificato.';
+
+function normalizeSupplementText(s) {
+  return (s || '').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+}
+
+const SUPPLEMENT_ALIASES = {
+  creatina: ['creatina', 'creatine'],
+  proteine: ['proteine', 'whey', 'protein', 'siero del latte', 'caseina'],
+  aminoacidi: ['aminoacidi', 'amminoacidi', 'bcaa', 'eaa', 'ramificati'],
+  omega3: ['omega 3', 'omega3', 'olio di pesce', 'fish oil', 'epa dha', 'epa/dha'],
+  vitaminaD: ['vitamina d', 'vit d', 'colecalciferolo', 'vitd'],
+  magnesio: ['magnesio', 'magnesium'],
+  elettroliti: ['elettroliti', 'sali minerali', 'electrolyte'],
+  caffeina: ['caffeina', 'caffeine', 'pre workout', 'pre-workout', 'preworkout'],
+};
+function matchSupplementKey(name) {
+  const n = normalizeSupplementText(name);
+  if (!n) return null;
+  for (const [key, aliases] of Object.entries(SUPPLEMENT_ALIASES)) {
+    if (aliases.some(a => n.includes(a))) return key;
+  }
+  return null;
+}
+
+// Estrae una quantità numerica dal testo libero di dosaggio (mg/g/mcg/UI). Nessun numero
+// riconoscibile → null: mai giudicare un dosaggio "basso/alto" su una quantità che non è stata
+// davvero letta dal testo scritto dal cliente.
+function parseDosage(text) {
+  const n = normalizeSupplementText(text);
+  const match = n.match(/(\d+(?:[.,]\d+)?)\s*(mcg|µg|mg|g|grammi|ui|iu)?/);
+  if (!match) return null;
+  const value = parseFloat(match[1].replace(',', '.'));
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const unit = match[2] || 'mg';
+  if (unit === 'g' || unit === 'grammi') return { mg: value * 1000, iu: null };
+  if (unit === 'mcg' || unit === 'µg') return { mg: value / 1000, iu: value * 40 };
+  if (unit === 'ui' || unit === 'iu') return { mg: null, iu: value };
+  return { mg: value, iu: null };
+}
+
+const TIMING_KEYWORDS = {
+  mattina: ['mattina', 'colazione', 'risveglio'],
+  preWorkout: ['pre workout', 'pre-workout', 'prima allenamento', 'prima dell\'allenamento'],
+  postWorkout: ['post workout', 'post-workout', 'dopo allenamento', 'dopo l\'allenamento'],
+  sera: ['sera', 'cena'],
+  notte: ['notte', 'prima di dormire', 'prima di andare a letto'],
+};
+function matchTiming(text) {
+  const n = normalizeSupplementText(text);
+  if (!n) return null;
+  for (const [key, kws] of Object.entries(TIMING_KEYWORDS)) {
+    if (kws.some(k => n.includes(k))) return key;
+  }
+  return null;
+}
+
+function suppMsg(bucket, id, message, basis) {
+  return { bucket, id, message, basis: basis || {} };
+}
+
+// Una funzione per sostanza: ciascuna riceve la voce così com'è stata scritta dal cliente (entry)
+// e il contesto già calcolato altrove nel motore (ctx: proteinPerKg dal diario, sessioni/settimana,
+// peso), mai dati ricalcolati qui in modo indipendente.
+const SUPPLEMENT_EVALUATORS = {
+  creatina(entry, ctx, dosage, timing) {
+    const out = [];
+    if (dosage?.mg != null) {
+      const grams = dosage.mg / 1000;
+      if (grams < 2) {
+        out.push(suppMsg('miglioramento', 'creatina-dose-bassa', `Il dosaggio dichiarato (~${grams}g/giorno) è sotto il range di mantenimento più comune in letteratura (3-5g/giorno). Potresti valutare di aumentarlo, parlandone con il tuo coach.`, { grams }));
+      } else if (grams > 10) {
+        out.push(suppMsg('attenzione', 'creatina-dose-alta', `Il dosaggio dichiarato (~${grams}g/giorno) è sopra il range di mantenimento tipico (3-5g/giorno): generalmente non serve una dose così alta una volta saturate le riserve muscolari. Parlane con un professionista.`, { grams }));
+      } else {
+        out.push(suppMsg('positivo', 'creatina-dose-ok', `Il dosaggio dichiarato (~${grams}g/giorno) rientra nel range di mantenimento comunemente consigliato (3-5g/giorno).`, { grams }));
+      }
+    } else {
+      out.push(suppMsg('consiglio', 'creatina-dose-mancante', 'Specifica il dosaggio giornaliero di creatina (es. "5g") per ricevere un riscontro più preciso.'));
+    }
+    const notes = normalizeSupplementText(`${entry.timing || ''} ${entry.notes || ''}`);
+    if (/solo.*allenamento|giorni alterni|quando mi ricordo|non tutti i giorni|saltuari/.test(notes)) {
+      out.push(suppMsg('miglioramento', 'creatina-costanza', 'La creatina agisce per saturazione progressiva: l\'assunzione quotidiana, inclusi i giorni di riposo, è generalmente più efficace di un uso saltuario.'));
+    }
+    out.push(suppMsg('consiglio', 'creatina-timing', 'Il momento della giornata in cui assumi la creatina incide poco sulla sua efficacia: conta soprattutto la costanza quotidiana.'));
+    return out;
+  },
+  proteine(entry, ctx) {
+    const out = [];
+    if (ctx.proteinPerKg != null) {
+      if (ctx.proteinPerKg < 1.6) {
+        out.push(suppMsg('positivo', 'proteine-utili', `Il tuo apporto proteico dalla dieta risulta attualmente ~${ctx.proteinPerKg}g/kg, sotto il range consigliato (1.6-2.2g/kg): l'integratore proteico può aiutarti ad avvicinarti al target.`, { proteinPerKg: ctx.proteinPerKg }));
+      } else {
+        out.push(suppMsg('consiglio', 'proteine-gia-coperte', `Il tuo apporto proteico dalla dieta risulta già nel range consigliato (~${ctx.proteinPerKg}g/kg): l'integratore resta un completamento comodo ma probabilmente non indispensabile.`, { proteinPerKg: ctx.proteinPerKg }));
+      }
+    }
+    out.push(suppMsg('consiglio', 'proteine-distribuzione', 'Distribuire l\'apporto proteico in più pasti nell\'arco della giornata è generalmente più efficace di una singola dose molto alta.'));
+    return out;
+  },
+  aminoacidi(entry, ctx) {
+    const out = [];
+    if (ctx.proteinPerKg != null && ctx.proteinPerKg >= 1.6) {
+      out.push(suppMsg('miglioramento', 'aminoacidi-ridondanti', `Con un apporto proteico già nel range consigliato (~${ctx.proteinPerKg}g/kg), gli aminoacidi ramificati/essenziali aggiungono generalmente poco. Possono essere più utili in allenamento a digiuno o quando non è possibile assumere un pasto proteico nelle ore vicine.`, { proteinPerKg: ctx.proteinPerKg }));
+    } else {
+      out.push(suppMsg('consiglio', 'aminoacidi-utili', 'Gli aminoacidi possono essere utili se non riesci sempre a coprire il fabbisogno proteico con l\'alimentazione, ma generalmente non sostituiscono una fonte proteica completa.'));
+    }
+    return out;
+  },
+  omega3(entry, ctx, dosage) {
+    const out = [];
+    if (dosage?.mg != null) {
+      if (dosage.mg < 200) {
+        out.push(suppMsg('miglioramento', 'omega3-dose-bassa', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) è sotto i range comunemente citati per un effetto apprezzabile (circa 250-1000mg di EPA+DHA al giorno). Parlane con il tuo coach o un professionista.`, { mg: dosage.mg }));
+      } else if (dosage.mg > 3000) {
+        out.push(suppMsg('attenzione', 'omega3-dose-alta', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) è piuttosto alto: dosaggi elevati di omega-3 andrebbero valutati con un professionista, soprattutto in presenza di altre terapie in corso.`, { mg: dosage.mg }));
+      } else {
+        out.push(suppMsg('positivo', 'omega3-dose-ok', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) rientra nei range comunemente citati in letteratura.`, { mg: dosage.mg }));
+      }
+    }
+    out.push(suppMsg('consiglio', 'omega3-timing', 'Assumerlo durante un pasto che contiene grassi ne favorisce generalmente l\'assorbimento.'));
+    return out;
+  },
+  vitaminaD(entry, ctx, dosage) {
+    const out = [];
+    const iu = dosage?.iu ?? (dosage?.mg != null ? dosage.mg * 40 : null);
+    if (iu != null) {
+      if (iu > 4000) {
+        out.push(suppMsg('attenzione', 'vitd-dose-alta', `Il dosaggio dichiarato (~${Math.round(iu)} UI/giorno) è sopra il range di mantenimento generale (1000-2000 UI/giorno): dosaggi più alti andrebbero generalmente monitorati con un esame del sangue (25-OH-vitamina D). Parlane con il tuo medico.`, { iu }));
+      } else {
+        out.push(suppMsg('positivo', 'vitd-dose-ok', `Il dosaggio dichiarato (~${Math.round(iu)} UI/giorno) rientra nel range di mantenimento generale (1000-2000 UI/giorno).`, { iu }));
+      }
+    }
+    out.push(suppMsg('consiglio', 'vitd-timing', 'La vitamina D si assorbe meglio se assunta insieme a un pasto che contiene grassi.'));
+    return out;
+  },
+  magnesio(entry, ctx, dosage, timing) {
+    const out = [];
+    if (timing === 'mattina') {
+      out.push(suppMsg('miglioramento', 'magnesio-timing', 'Il magnesio viene spesso assunto la sera per un possibile supporto al rilassamento e al sonno: potresti valutare di spostarne l\'assunzione, se il tuo obiettivo include recupero o benessere generale.'));
+    }
+    out.push(suppMsg('consiglio', 'magnesio-forma', 'Il dosaggio realmente efficace dipende anche dalla forma chimica (es. bisglicinato, citrato, ossido): un professionista può aiutarti a valutare la forma più adatta a te.'));
+    return out;
+  },
+  elettroliti(entry, ctx) {
+    const out = [];
+    if (ctx.sessionsInWindow != null && ctx.sessionsInWindow < 2) {
+      out.push(suppMsg('consiglio', 'elettroliti-frequenza-bassa', 'Con una frequenza di allenamento attuale piuttosto bassa, il fabbisogno di elettroliti aggiuntivi è generalmente minore rispetto a chi si allena più spesso o suda molto.', { sessionsInWindow: ctx.sessionsInWindow }));
+    } else {
+      out.push(suppMsg('consiglio', 'elettroliti-utili', 'Gli elettroliti possono aiutare a mantenere l\'idratazione nei giorni di allenamento intenso o con clima caldo, quando la sudorazione è maggiore.'));
+    }
+    return out;
+  },
+  caffeina(entry, ctx, dosage, timing) {
+    const out = [];
+    if (timing === 'sera' || timing === 'notte') {
+      out.push(suppMsg('attenzione', 'caffeina-timing-sera', 'Assumere caffeina nel tardo pomeriggio/sera può generalmente interferire con la qualità del sonno, che è a sua volta importante per il recupero: potresti valutare di anticiparne l\'assunzione.'));
+    }
+    if (dosage?.mg != null) {
+      const perKg = ctx.weightKg > 0 ? Math.round((dosage.mg / ctx.weightKg) * 100) / 100 : null;
+      if (dosage.mg > 400) {
+        out.push(suppMsg('attenzione', 'caffeina-dose-alta', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) è sopra il range comunemente considerato prudente per un adulto da tutte le fonti (caffè, tè, pre-workout: circa 400mg/giorno). Valuta con un professionista se è appropriato per te.`, { mg: dosage.mg, perKg }));
+      } else if (perKg != null && perKg > 6) {
+        out.push(suppMsg('attenzione', 'caffeina-dose-alta-perkg', `Il dosaggio dichiarato corrisponde a circa ${perKg}mg/kg, sopra il range comunemente citato per un adulto (3-6mg/kg). Valuta con un professionista se è appropriato per te.`, { perKg }));
+      } else {
+        out.push(suppMsg('positivo', 'caffeina-dose-ok', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) rientra nei range comunemente citati.`, { mg: dosage.mg }));
+      }
+    }
+    return out;
+  },
+};
+
+// Riflette quanti dati concreti hanno davvero guidato i consigli: profilo plausibile + quota di
+// integratori riconosciuti + quota di dosaggi leggibili dal testo libero. Mai "alta" affidabilità
+// su un'analisi fatta perlopiù di testo non riconosciuto o non interpretabile.
+function computeSupplementReliability({ hasProfile, recognizedCount, totalCount, parseableDosageCount }) {
+  if (totalCount === 0) return null;
+  if (recognizedCount === 0) return 'bassa';
+  const recognizedRatio = recognizedCount / totalCount;
+  const dosageRatio = parseableDosageCount / recognizedCount;
+  if (hasProfile && recognizedRatio >= 0.7 && dosageRatio >= 0.5) return 'alta';
+  if (recognizedRatio >= 0.4) return 'media';
+  return 'bassa';
+}
+
+// Orchestratore: valuta ogni integratore dichiarato dal cliente con le regole della sostanza
+// corrispondente (se riconosciuta), aggiunge sempre il disclaimer e non richiede scheda di
+// allenamento né piano alimentare per funzionare — usa proteinPerKg/sessionsInWindow solo se
+// disponibili, altrimenti resta comunque utile con consigli educativi generici.
+export function computeSupplementAdvice({ age, gender, weightKg, supplements, proteinPerKg, sessionsInWindow }) {
+  const list = (supplements || []).filter(s => s && s.name && s.name.trim());
+  if (list.length === 0) return null;
+
+  const hasProfile = inPlausibleRange(weightKg != null ? Number(weightKg) : null, 'weightKg')
+    && inPlausibleRange(age != null ? Number(age) : null, 'age')
+    && (gender === 'F' || gender === 'female' || gender === 'donna' || gender === 'M' || gender === 'male' || gender === 'uomo');
+  const ctx = { proteinPerKg, sessionsInWindow, weightKg: weightKg != null ? Number(weightKg) : null };
+
+  const messages = [];
+  const unrecognized = [];
+  let recognizedCount = 0, parseableDosageCount = 0;
+
+  list.forEach(entry => {
+    const key = matchSupplementKey(entry.name);
+    if (!key || !SUPPLEMENT_EVALUATORS[key]) {
+      unrecognized.push(entry.name);
+      return;
+    }
+    recognizedCount++;
+    const dosage = parseDosage(entry.dosage);
+    if (dosage) parseableDosageCount++;
+    const timing = matchTiming(entry.timing);
+    const entryMessages = SUPPLEMENT_EVALUATORS[key](entry, ctx, dosage, timing).map(m => ({ ...m, supplement: entry.name }));
+    messages.push(...entryMessages);
+    if (entry.sideEffects && entry.sideEffects.trim()) {
+      messages.push(suppMsg('attenzione', `${key}-effetti-segnalati`, `Hai segnalato un possibile effetto indesiderato con ${entry.name} ("${entry.sideEffects.trim()}"): parlane con il tuo coach o un professionista, soprattutto se persiste.`, {}));
+    }
+  });
+
+  const reliability = computeSupplementReliability({ hasProfile, recognizedCount, totalCount: list.length, parseableDosageCount });
+
+  return {
+    disclaimer: SUPPLEMENT_DISCLAIMER,
+    reliability,
+    positives: messages.filter(m => m.bucket === 'positivo'),
+    improvements: messages.filter(m => m.bucket === 'miglioramento'),
+    tips: messages.filter(m => m.bucket === 'consiglio'),
+    cautions: messages.filter(m => m.bucket === 'attenzione'),
+    unrecognized,
+  };
+}
+
 // Orchestratore: applica il doppio gate (obiettivo confermato + coerente col trend osservato)
 // prima di restituire consigli numerici. Se il gate non passa, needsGoalConfirmation: true e
 // nessun consiglio — mai un numero generato su un obiettivo non dichiarato o incoerente.
-export function runCoachAdvisor({ profile, measurements, foodLogRows, workoutSessions, checkIns, activeWorkout, windowDays = 28 }) {
+// Deriva età/peso/altezza/massa magra dall'ultima misurazione disponibile: unico punto in cui
+// questo calcolo avviene, riusato sia da runCoachAdvisor sia da qualunque altro modulo (es. i
+// consigli integrazione) che debba conoscere questi valori senza ricalcolarli in modo indipendente
+// e potenzialmente divergente.
+export function resolveVitals({ profile, measurements }) {
   const latestMeasurement = [...(measurements || [])].sort((a, b) => new Date(b.date) - new Date(a.date))[0] || {};
   const age = profile?.birth_date ? Math.floor((Date.now() - new Date(profile.birth_date).getTime()) / (365.25 * 86400000)) : null;
   const weightKg = latestMeasurement.weight != null ? Number(latestMeasurement.weight) : null;
   const heightCm = latestMeasurement.height != null ? Number(latestMeasurement.height) : null;
   const leanMassKg = latestMeasurement.lean_mass != null ? Number(latestMeasurement.lean_mass) : null;
+  return { age, weightKg, heightCm, leanMassKg, gender: profile?.gender ?? null };
+}
 
-  const bmrResult = estimateBMR({ weightKg, heightCm, age, gender: profile?.gender, leanMassKg });
+export function runCoachAdvisor({ profile, measurements, foodLogRows, workoutSessions, checkIns, activeWorkout, windowDays = 28 }) {
+  const { age, weightKg, heightCm, leanMassKg, gender } = resolveVitals({ profile, measurements });
+
+  const bmrResult = estimateBMR({ weightKg, heightCm, age, gender, leanMassKg });
   const tdee = bmrResult ? estimateTDEE(bmrResult.bmr, profile?.activity_level) : null;
 
   const weightTrend = computeWeightTrend(measurements, windowDays);
@@ -580,7 +828,7 @@ export function runCoachAdvisor({ profile, measurements, foodLogRows, workoutSes
 
   const calorieTarget = estimateCalorieTarget(tdee, profile?.fase);
   const missingRequiredFields = computeMissingRequiredFields({
-    weightKg, heightCm, age, gender: profile?.gender, activityLevel: profile?.activity_level, leanMassKg,
+    weightKg, heightCm, age, gender, activityLevel: profile?.activity_level, leanMassKg,
   });
 
   return {

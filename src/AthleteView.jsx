@@ -2,7 +2,7 @@ import React, { useContext, useState, useEffect, useMemo, useRef, Suspense, lazy
 import { UserContext } from './AuthGate.jsx';
 import { supabase } from './supabase.js';
 import { X, Plus, Save } from 'lucide-react';
-import { computeRecoveryScore, computeDeloadPercent } from './coachAdvisor.js';
+import { computeRecoveryScore, computeDeloadPercent, SUPPLEMENT_DISCLAIMER } from './coachAdvisor.js';
 
 const DietTracker = lazy(() => import('./DietTracker.jsx'));
 const AthleteAdvisorView = lazy(() => import('./AthleteAdvisorView.jsx'));
@@ -347,7 +347,7 @@ function ProgressView({ athleteId, onClose }) {
             </div>
             <CircProgress items={circonferenze} />
             {rows.length > 1 && (
-              <div>
+              <div style={{ marginBottom: '24px' }}>
                 <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', marginBottom: '12px', fontWeight: 'bold' }}>STORICO</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {rows.map((r, i) => (
@@ -364,10 +364,164 @@ function ProgressView({ athleteId, onClose }) {
             )}
           </>
         )}
+        <SupplementsSection athleteId={athleteId} />
       </div>
     </div>
   );
 }
+
+// ---------- INTEGRAZIONE ----------
+// Sezione di sola raccolta dati (il cliente dichiara cosa assume): l'analisi vera e propria vive
+// nella schermata Coach AI (AthleteAdvisorView.jsx), che legge questi stessi dati — mai una
+// sezione "Integrazione" separata e scollegata dal resto del Coach AI, per esplicita richiesta.
+// Disponibile anche a clienti senza scheda di allenamento o piano alimentare: non dipende da
+// nessuno dei due.
+const SUPPLEMENT_GOALS = [
+  { id: 'massa', label: 'Aumento massa muscolare' },
+  { id: 'dimagrimento', label: 'Dimagrimento' },
+  { id: 'performance', label: 'Performance' },
+  { id: 'recupero', label: 'Recupero' },
+  { id: 'forza', label: 'Forza' },
+  { id: 'benessere', label: 'Benessere generale' },
+];
+const supplementGoalLabel = (id) => SUPPLEMENT_GOALS.find(g => g.id === id)?.label || id;
+
+function SupplementForm({ initial, onSave, onCancel, saving }) {
+  const [name, setName] = useState(initial?.name || '');
+  const [brand, setBrand] = useState(initial?.brand || '');
+  const [dosage, setDosage] = useState(initial?.dosage || '');
+  const [timing, setTiming] = useState(initial?.timing || '');
+  const [goal, setGoal] = useState(initial?.goal || '');
+  const [sideEffects, setSideEffects] = useState(initial?.side_effects || '');
+  const [notes, setNotes] = useState(initial?.notes || '');
+
+  const inputStyle = { width: '100%', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '10px', padding: '10px 12px', color: 'white', fontSize: '13px', outline: 'none', boxSizing: 'border-box', marginBottom: '10px', fontFamily: 'inherit' };
+  const canSave = name.trim().length > 0 && !saving;
+
+  return (
+    <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '16px', marginBottom: '14px' }}>
+      <input style={inputStyle} placeholder="Integratore (es. Creatina monoidrato)*" value={name} onChange={e => setName(e.target.value)} />
+      <input style={inputStyle} placeholder="Marca (facoltativo)" value={brand} onChange={e => setBrand(e.target.value)} />
+      <input style={inputStyle} placeholder="Dosaggio giornaliero (es. 5g)" value={dosage} onChange={e => setDosage(e.target.value)} />
+      <input style={inputStyle} placeholder="Orario di assunzione (es. mattina, post workout)" value={timing} onChange={e => setTiming(e.target.value)} />
+      <select style={inputStyle} value={goal} onChange={e => setGoal(e.target.value)}>
+        <option value="">Obiettivo principale (facoltativo)</option>
+        {SUPPLEMENT_GOALS.map(g => <option key={g.id} value={g.id}>{g.label}</option>)}
+      </select>
+      <textarea style={{ ...inputStyle, resize: 'none' }} rows={2} placeholder="Effetti indesiderati percepiti (facoltativo)" value={sideEffects} onChange={e => setSideEffects(e.target.value)} />
+      <textarea style={{ ...inputStyle, resize: 'none', marginBottom: '14px' }} rows={2} placeholder="Note personali (facoltativo)" value={notes} onChange={e => setNotes(e.target.value)} />
+      <div style={{ display: 'flex', gap: '8px' }}>
+        <button onClick={onCancel} disabled={saving} style={{ flex: 1, padding: '12px', borderRadius: '10px', border: '1px solid #3f3f46', background: 'transparent', color: '#a1a1aa', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}>Annulla</button>
+        <button
+          onClick={() => onSave({
+            name: name.trim(), brand: brand.trim() || null, dosage: dosage.trim() || null,
+            timing: timing.trim() || null, goal: goal || null,
+            side_effects: sideEffects.trim() || null, notes: notes.trim() || null,
+          })}
+          disabled={!canSave}
+          style={{ flex: 2, padding: '12px', borderRadius: '10px', border: 'none', background: '#ef4444', color: 'white', fontWeight: 'bold', fontSize: '13px', cursor: canSave ? 'pointer' : 'default', opacity: canSave ? 1 : 0.5 }}>
+          {saving ? 'Salvataggio...' : 'Salva'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SupplementsSection({ athleteId }) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+
+  const load = async () => {
+    if (!athleteId) { setLoading(false); return; }
+    try {
+      const { data, error } = await supabase.from('supplements').select('*').eq('athlete_id', athleteId).order('created_at', { ascending: false });
+      if (error) console.error('Errore caricamento integratori:', error);
+      setItems(data || []);
+    } catch (err) {
+      console.error('Errore caricamento integratori:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, [athleteId]);
+
+  // Guardia sincrona anti-doppio-invio: savingRef (non lo state, che è asincrono) blocca un
+  // secondo tap prima ancora del primo re-render, stesso pattern già usato altrove nell'app.
+  const handleSave = async (values) => {
+    if (savingRef.current) return;
+    savingRef.current = true; setSaving(true);
+    try {
+      const { error } = editingId
+        ? await supabase.from('supplements').update({ ...values, updated_at: new Date().toISOString() }).eq('id', editingId)
+        : await supabase.from('supplements').insert({ athlete_id: athleteId, ...values });
+      if (error) {
+        console.error('Errore salvataggio integratore:', error);
+        alert('Salvataggio non riuscito, riprova.');
+        return;
+      }
+      setAdding(false); setEditingId(null);
+      await load();
+    } finally {
+      savingRef.current = false; setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id) => {
+    const { error } = await supabase.from('supplements').delete().eq('id', id);
+    if (error) console.error('Errore eliminazione integratore:', error);
+    load();
+  };
+
+  return (
+    <div style={{ marginTop: '8px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+        <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.2em', color: '#71717a', fontWeight: 'bold' }}>🧪 Integrazione</div>
+        {!adding && !editingId && (
+          <button onClick={() => setAdding(true)} style={{ background: 'none', border: '1px solid #3f3f46', color: '#ef4444', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>+ Aggiungi</button>
+        )}
+      </div>
+
+      {adding && <SupplementForm onSave={handleSave} onCancel={() => setAdding(false)} saving={saving} />}
+
+      {loading ? (
+        <div style={{ textAlign: 'center', color: '#71717a', fontSize: '12px', padding: '16px' }}>Caricamento…</div>
+      ) : items.length === 0 && !adding ? (
+        <div style={{ textAlign: 'center', padding: '24px 16px', border: '1px dashed #27272a', borderRadius: '14px', fontSize: '12px', color: '#52525b' }}>
+          Nessun integratore inserito. Aggiungilo per ricevere consigli personalizzati dal Coach AI.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {items.map(it => editingId === it.id ? (
+            <SupplementForm key={it.id} initial={it} saving={saving} onCancel={() => setEditingId(null)} onSave={handleSave} />
+          ) : (
+            <div key={it.id} style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '12px', padding: '12px 14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <div>
+                  <div style={{ fontSize: '13px', fontWeight: 700 }}>{it.name}{it.brand ? ` · ${it.brand}` : ''}</div>
+                  <div style={{ fontSize: '11px', color: '#71717a', marginTop: '2px' }}>
+                    {[it.dosage, it.timing, it.goal ? supplementGoalLabel(it.goal) : null].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
+                  </div>
+                  {it.side_effects && <div style={{ fontSize: '11px', color: '#f59e0b', marginTop: '4px' }}>⚠️ {it.side_effects}</div>}
+                </div>
+                <div style={{ display: 'flex', gap: '10px', flexShrink: 0, marginLeft: '10px' }}>
+                  <button onClick={() => { setEditingId(it.id); setAdding(false); }} style={{ background: 'none', border: 'none', color: '#a1a1aa', fontSize: '11px', cursor: 'pointer', padding: 0 }}>Modifica</button>
+                  <button onClick={() => handleDelete(it.id)} style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '11px', cursor: 'pointer', padding: 0 }}>Elimina</button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{ fontSize: '10px', color: '#52525b', marginTop: '12px', lineHeight: 1.5 }}>{SUPPLEMENT_DISCLAIMER}</div>
+    </div>
+  );
+}
+
 // ---------- CALCOLO SUGGERIMENTO CARICO ----------
 // storicoRecente: array (dal più vecchio al più recente) di { done, completionRate } per le
 // sessioni recenti in cui questo esercizio è stato effettivamente loggato — non solo un booleano,

@@ -93,6 +93,9 @@ export default function CoachAdvisorTab({ client, measurements, workouts, sessio
     return <div className="text-center py-16 text-zinc-500 text-sm">Caricamento...</div>;
   }
 
+  // Il gate di conferma obiettivo riguarda solo dieta/allenamento: la sezione Integrazione resta
+  // visibile al coach in entrambi i casi, per esplicita richiesta (deve funzionare anche per
+  // clienti senza scheda/piano confermati).
   if (result.needsGoalConfirmation) {
     return (
       <div className="space-y-4">
@@ -136,6 +139,7 @@ export default function CoachAdvisorTab({ client, measurements, workouts, sessio
             {saving ? 'Salvataggio...' : 'Conferma obiettivo'}
           </button>
         </div>
+        <CoachSupplementsCard athleteId={client.id} />
       </div>
     );
   }
@@ -192,6 +196,112 @@ export default function CoachAdvisorTab({ client, measurements, workouts, sessio
         ) : (
           <div className="divide-y divide-zinc-800">
             {result.recommendations.map(r => <RecommendationRow key={r.id} rec={r} />)}
+          </div>
+        )}
+      </div>
+
+      <CoachSupplementsCard athleteId={client.id} />
+    </div>
+  );
+}
+
+const RELIABILITY_LABELS = { alta: 'Alta', media: 'Media', bassa: 'Bassa' };
+const SUPPLEMENT_GOAL_LABELS = {
+  massa: 'Aumento massa muscolare', dimagrimento: 'Dimagrimento', performance: 'Performance',
+  recupero: 'Recupero', forza: 'Forza', benessere: 'Benessere generale',
+};
+const BUCKET_LABELS = { positives: '✅ Punti positivi', improvements: '💡 Da migliorare', tips: '🧭 Suggerimenti', cautions: '⚠️ Attenzioni' };
+
+// Vista di sola lettura per il coach: integratori dichiarati dal cliente, ultima analisi Coach AI
+// generata lato atleta e storico delle analisi passate — mai un controllo di scrittura qui, i dati
+// sono dichiarati dal cliente stesso (stessa RLS: il coach può leggere via is_my_athlete, non scrivere).
+function CoachSupplementsCard({ athleteId }) {
+  const [supplements, setSupplements] = useState([]);
+  const [analyses, setAnalyses] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!athleteId) { setLoading(false); return; }
+    let cancelled = false;
+    const load = async () => {
+      const [{ data: supp, error: e1 }, { data: an, error: e2 }] = await Promise.all([
+        supabase.from('supplements').select('*').eq('athlete_id', athleteId).order('created_at', { ascending: false }),
+        supabase.from('supplement_analyses').select('*').eq('athlete_id', athleteId).order('created_at', { ascending: false }).limit(10),
+      ]);
+      if (e1) console.error('Errore caricamento integratori cliente:', e1);
+      if (e2) console.error('Errore caricamento storico analisi integrazione:', e2);
+      if (cancelled) return;
+      setSupplements(supp || []);
+      setAnalyses(an || []);
+      setLoading(false);
+    };
+    load();
+    const channel = supabase
+      .channel(`realtime-coach-supplements-${athleteId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplements', filter: `athlete_id=eq.${athleteId}` }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplement_analyses', filter: `athlete_id=eq.${athleteId}` }, load)
+      .subscribe();
+    return () => { cancelled = true; supabase.removeChannel(channel); };
+  }, [athleteId]);
+
+  const latestAnalysis = analyses[0] || null;
+
+  if (loading) {
+    return <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 text-center text-xs text-zinc-500">Caricamento integrazione…</div>;
+  }
+
+  return (
+    <div className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden">
+      <div className="px-4 py-2.5 border-b border-zinc-800 text-xs uppercase tracking-wider text-zinc-400 font-bold">🧪 Integrazione</div>
+      <div className="p-4 space-y-3">
+        {supplements.length === 0 ? (
+          <div className="text-xs text-zinc-600 italic text-center py-2">Il cliente non ha ancora dichiarato integratori.</div>
+        ) : (
+          <div className="space-y-2">
+            {supplements.map(s => (
+              <div key={s.id} className="bg-zinc-950 border border-zinc-800 rounded-lg p-2.5">
+                <div className="text-xs font-bold text-white">{s.name}{s.brand ? ` · ${s.brand}` : ''}</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">
+                  {[s.dosage, s.timing, s.goal ? SUPPLEMENT_GOAL_LABELS[s.goal] || s.goal : null].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
+                </div>
+                {s.side_effects && <div className="text-[11px] text-amber-400 mt-1">⚠️ {s.side_effects}</div>}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {latestAnalysis && (
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-1.5">
+              Ultima analisi Coach AI · {new Date(latestAnalysis.created_at).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+              {latestAnalysis.reliability && <span> · affidabilità {RELIABILITY_LABELS[latestAnalysis.reliability] || latestAnalysis.reliability}</span>}
+            </div>
+            <div className="space-y-1.5">
+              {Object.entries(BUCKET_LABELS).map(([key, label]) => {
+                const items = latestAnalysis.advice?.[key] || [];
+                if (items.length === 0) return null;
+                return (
+                  <div key={key} className="text-[11px] text-zinc-400">
+                    <span className="font-semibold text-zinc-300">{label}: </span>
+                    {items.map(m => m.message).join(' ')}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {analyses.length > 1 && (
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-1.5">Cronologia analisi</div>
+            <div className="flex flex-col gap-1">
+              {analyses.slice(1).map(a => (
+                <div key={a.id} className="text-[11px] text-zinc-600">
+                  {new Date(a.created_at).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                  {a.reliability && ` · affidabilità ${RELIABILITY_LABELS[a.reliability] || a.reliability}`}
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>
