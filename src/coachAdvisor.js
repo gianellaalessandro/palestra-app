@@ -621,13 +621,23 @@ function checkGoalCoherence(key, goal) {
   const altLabels = relevant.map(supplementGoalLabel).join(', ');
   return suppMsg('consiglio', `${key}-obiettivo-da-verificare`, `Hai indicato "${goalLabel}" come obiettivo per ${name}, ma questa sostanza è più comunemente associata ad altri obiettivi (${altLabels}). Non è necessariamente una scelta sbagliata, ma può valere la pena verificarla con il tuo coach.`, { goal });
 }
+// Vince l'alias più lungo (più specifico) tra tutti quelli che compaiono nel testo, non il primo
+// per ordine di inserimento in SUPPLEMENT_ALIASES: un alias corto di una sostanza (es. "magnesio")
+// può comparire come sottostringa dentro un alias più specifico di un'altra (es. "zinco magnesio"
+// per lo ZMA) — senza questa regola, "Zinco Magnesio B6" verrebbe classificato come magnesio
+// semplice invece che ZMA, perdendo i consigli specifici per quella sostanza.
 function matchSupplementKey(name) {
   const n = normalizeSupplementText(name);
   if (!n) return null;
+  let bestKey = null, bestLen = 0;
   for (const [key, aliases] of Object.entries(SUPPLEMENT_ALIASES)) {
-    if (aliases.some(a => n.includes(a))) return key;
+    for (const alias of aliases) {
+      if (alias.length > bestLen && n.includes(alias)) {
+        bestKey = key; bestLen = alias.length;
+      }
+    }
   }
-  return null;
+  return bestKey;
 }
 
 // Estrae una quantità numerica dal testo libero di dosaggio (mg/g/mcg/UI). Nessun numero
@@ -913,8 +923,8 @@ export function computeSupplementAdvice({ age, gender, weightKg, supplements, pr
     messages.push(...entryMessages);
     const goalMsg = checkGoalCoherence(key, entry.goal);
     if (goalMsg) messages.push({ ...goalMsg, supplement: entry.name });
-    if (entry.sideEffects && entry.sideEffects.trim()) {
-      messages.push(suppMsg('attenzione', `${key}-effetti-segnalati`, `Hai segnalato un possibile effetto indesiderato con ${entry.name} ("${entry.sideEffects.trim()}"): parlane con il tuo coach o un professionista, soprattutto se persiste.`, {}));
+    if (entry.side_effects && entry.side_effects.trim()) {
+      messages.push(suppMsg('attenzione', `${key}-effetti-segnalati`, `Hai segnalato un possibile effetto indesiderato con ${entry.name} ("${entry.side_effects.trim()}"): parlane con il tuo coach o un professionista, soprattutto se persiste.`, {}));
     }
   });
 
@@ -928,6 +938,190 @@ export function computeSupplementAdvice({ age, gender, weightKg, supplements, pr
     tips: messages.filter(m => m.bucket === 'consiglio'),
     cautions: messages.filter(m => m.bucket === 'attenzione'),
     unrecognized,
+  };
+}
+
+// ---------- RACCOMANDAZIONE PROATTIVA DI INTEGRATORI ----------
+// A differenza di computeSupplementAdvice (che valuta SOLO ciò che il cliente ha già dichiarato),
+// questa funzione propone una lista ragionata di integratori compatibili con l'obiettivo del
+// cliente, utile anche a chi non ha ancora dichiarato nulla. Stessa regola di fondo di tutto il
+// file: mai un consiglio su un profilo incompleto — se mancano dati fisici plausibili o l'obiettivo
+// non è confermato dal coach (stesso gate di runCoachAdvisor), nessuna raccomandazione: solo
+// l'indicazione di cosa completare, mai una lista fabbricata su un obiettivo non dichiarato.
+// Nessun dosaggio viene mai indicato: solo nome, perché, beneficio principale, indicazione di
+// momento e note informative — la stessa scelta di design richiesta esplicitamente per questa
+// funzione (mai una prescrizione).
+const SUPPLEMENT_INFO = {
+  creatina: {
+    displayName: 'Creatina Monoidrato',
+    why: 'È tra gli integratori più studiati in assoluto in ambito sportivo, con evidenze solide a supporto della sua efficacia.',
+    benefit: 'Può supportare forza, potenza e prestazioni negli sport di forza e ipertrofia.',
+    timing: 'Il momento della giornata in cui si assume conta poco: l\'importante è la costanza quotidiana.',
+    note: null,
+  },
+  proteine: {
+    displayName: 'Proteine del siero (Whey)',
+    why: 'Può aiutare a raggiungere il fabbisogno proteico giornaliero quando l\'alimentazione da sola non è sufficiente.',
+    benefit: 'Supporta il recupero muscolare e il mantenimento/sviluppo della massa magra.',
+    timing: 'Generalmente utile nei pasti in cui l\'apporto proteico risulta più basso.',
+    note: null,
+  },
+  aminoacidi: {
+    displayName: 'Aminoacidi (BCAA/EAA)',
+    why: 'Possono essere utili quando non è possibile assumere una fonte proteica completa nelle ore vicine all\'allenamento.',
+    benefit: 'Possono contribuire al supporto della sintesi proteica muscolare.',
+    timing: 'Spesso assunti durante o intorno all\'allenamento.',
+    note: 'Con un apporto proteico giornaliero già adeguato, il beneficio aggiuntivo è generalmente limitato.',
+  },
+  omega3: {
+    displayName: 'Omega-3',
+    why: 'Ampiamente studiati per il loro possibile contributo al benessere generale e cardiovascolare.',
+    benefit: 'Può contribuire al normale funzionamento cardiovascolare e al benessere generale.',
+    timing: 'Generalmente assunti durante un pasto che contiene grassi, per favorirne l\'assorbimento.',
+    note: null,
+  },
+  vitaminaD: {
+    displayName: 'Vitamina D',
+    why: 'Molte persone con bassa esposizione solare presentano livelli non ottimali.',
+    benefit: 'Può essere utile soprattutto in presenza di una carenza accertata.',
+    timing: 'Generalmente assunta insieme a un pasto che contiene grassi.',
+    note: 'Un esame del sangue è il modo più affidabile per sapere se è davvero necessaria.',
+  },
+  magnesio: {
+    displayName: 'Magnesio',
+    why: 'Coinvolto in numerosi processi corporei, incluso il supporto alla normale funzione muscolare.',
+    benefit: 'Può contribuire alla normale funzione muscolare e nervosa, e a un buon recupero.',
+    timing: 'Spesso assunto la sera, per un possibile supporto anche al rilassamento.',
+    note: null,
+  },
+  elettroliti: {
+    displayName: 'Elettroliti',
+    why: 'Utili per chi suda molto o si allena a lungo/frequentemente.',
+    benefit: 'Possono aiutare a mantenere una buona idratazione nei giorni di allenamento intenso.',
+    timing: 'Generalmente durante o subito dopo l\'allenamento.',
+    note: null,
+  },
+  caffeina: {
+    displayName: 'Caffeina',
+    why: 'Uno degli integratori con le evidenze più solide per il supporto alla performance acuta.',
+    benefit: 'Può contribuire a un aumento percepito di energia, concentrazione e prestazioni in allenamento.',
+    timing: 'Generalmente 30-60 minuti prima dell\'allenamento; da evitare nel tardo pomeriggio/sera per non interferire col sonno.',
+    note: null,
+  },
+  betaAlanina: {
+    displayName: 'Beta-alanina',
+    why: 'Studiata soprattutto per il supporto in sforzi ad alta intensità di media durata (es. serie da 1-4 minuti).',
+    benefit: 'Può contribuire a ridurre la fatica muscolare percepita in allenamenti intensi.',
+    timing: 'L\'assunzione quotidiana e costante conta più del momento specifico della giornata.',
+    note: 'Un formicolio temporaneo e innocuo (parestesia) è un effetto noto, più comune a dosi singole elevate.',
+  },
+  glutammina: {
+    displayName: 'Glutammina',
+    why: 'Spesso considerata per il supporto intestinale/immunitario nei periodi di carico di allenamento elevato.',
+    benefit: 'Le evidenze sul beneficio per la crescita muscolare in persone già allenate restano deboli.',
+    timing: 'Nessuna indicazione particolare sul momento della giornata.',
+    note: null,
+  },
+  zma: {
+    displayName: 'ZMA (Zinco-Magnesio-B6)',
+    why: 'Combinazione comoda per coprire il fabbisogno di zinco e magnesio.',
+    benefit: 'Può contribuire alla normale funzione muscolare e al recupero, soprattutto in caso di carenze.',
+    timing: 'Generalmente assunto la sera, lontano dai pasti contenenti calcio.',
+    note: 'Le evidenze come booster ormonale o di performance sono deboli in chi non ha una carenza reale.',
+  },
+  multivitaminico: {
+    displayName: 'Multivitaminico',
+    why: 'Pensato come "rete di sicurezza" nutrizionale per coprire eventuali lacune della dieta.',
+    benefit: 'Può contribuire al normale apporto di vitamine e minerali essenziali.',
+    timing: 'Generalmente assunto durante un pasto.',
+    note: 'Non sostituisce una dieta varia ed equilibrata.',
+  },
+  collagene: {
+    displayName: 'Collagene',
+    why: 'Studiato soprattutto per il supporto a tendini, articolazioni e pelle.',
+    benefit: 'Può contribuire al supporto della salute di tendini e articolazioni.',
+    timing: 'Spesso assunto insieme a una fonte di vitamina C, per favorirne la sintesi nell\'organismo.',
+    note: null,
+  },
+  citrullina: {
+    displayName: 'Citrullina Malato',
+    why: 'Studiata per il supporto al flusso sanguigno e alla performance in allenamento.',
+    benefit: 'Può contribuire a una riduzione della fatica percepita e a un miglior "pump" muscolare.',
+    timing: 'Generalmente 30-60 minuti prima dell\'allenamento.',
+    note: null,
+  },
+  melatonina: {
+    displayName: 'Melatonina',
+    why: 'Studiata per il supporto all\'addormentamento, utile per chi ha difficoltà a dormire bene.',
+    benefit: 'Può contribuire a ridurre il tempo di addormentamento e a migliorare la qualità del sonno, importante per il recupero.',
+    timing: 'Generalmente 30-60 minuti prima di dormire, mai al mattino.',
+    note: null,
+  },
+  taurina: {
+    displayName: 'Taurina',
+    why: 'Spesso studiata in combinazione con la caffeina per il supporto alla performance.',
+    benefit: 'Può contribuire al supporto della performance e dell\'idratazione cellulare.',
+    timing: 'Nessuna indicazione particolare sul momento della giornata.',
+    note: null,
+  },
+};
+
+// La fase nutrizionale (bulk/cut/mantenimento, già confermata dal coach altrove nell'app) è
+// l'unico segnale di obiettivo affidabile e già esistente sul profilo: nessun campo "obiettivo
+// generale" separato da chiedere di nuovo al cliente. "mantenimento" non ha un proprio elenco in
+// SUPPLEMENT_GOAL_RELEVANCE (nessuna sostanza è specificamente per il mantenimento): usa lo stesso
+// elenco di "benessere", la scelta più sensata in assenza di un obiettivo di performance/massa/
+// dimagrimento specifico.
+const FASE_TO_GOAL = { bulk: 'massa', cut: 'dimagrimento', mantenimento: 'mantenimento' };
+function candidatesForGoal(goal) {
+  const lookupGoal = goal === 'mantenimento' ? 'benessere' : goal;
+  return Object.entries(SUPPLEMENT_GOAL_RELEVANCE)
+    .filter(([, goals]) => goals.includes(lookupGoal))
+    .map(([key]) => key);
+}
+// Sostanze pensate per sforzi intensi/frequenti: proporle a chi si allena molto poco (o niente)
+// sarebbe un consiglio non coerente col profilo reale, non solo "non necessario".
+const HIGH_INTENSITY_SPECIFIC = new Set(['betaAlanina', 'citrullina', 'caffeina']);
+const LOW_FREQUENCY_THRESHOLD = 2; // sessioni/settimana, stessa soglia già usata per gli elettroliti in SUPPLEMENT_EVALUATORS
+
+export function recommendSupplements({ profile, weightKg, heightCm, age, gender, leanMassKg, sessionsInWindow, hasDietData, existingSupplements }) {
+  const missingRequiredFields = computeMissingRequiredFields({ weightKg, heightCm, age, gender, activityLevel: profile?.activity_level, leanMassKg });
+  const goalConfirmed = !!profile?.ai_goal_confirmed_at;
+  const goal = FASE_TO_GOAL[profile?.fase] || null;
+  const needsGoalConfirmation = !goalConfirmed || !goal;
+
+  if (missingRequiredFields.length > 0 || needsGoalConfirmation) {
+    return { needsProfileData: true, missingRequiredFields, needsGoalConfirmation, disclaimer: SUPPLEMENT_DISCLAIMER };
+  }
+
+  const existing = (existingSupplements || []).filter(s => s && s.name && s.name.trim());
+  const existingKeys = new Set(existing.map(s => matchSupplementKey(s.name)).filter(Boolean));
+
+  let candidateKeys = candidatesForGoal(goal).filter(k => !existingKeys.has(k));
+  if (sessionsInWindow != null && sessionsInWindow < LOW_FREQUENCY_THRESHOLD) {
+    candidateKeys = candidateKeys.filter(k => !HIGH_INTENSITY_SPECIFIC.has(k));
+  }
+  const recommendations = candidateKeys.filter(k => SUPPLEMENT_INFO[k]).map(key => ({ key, ...SUPPLEMENT_INFO[key] }));
+
+  // Integratori già dichiarati e pertinenti all'obiettivo di fase: mai riproposti come nuovo
+  // consiglio (esclusi sopra da candidateKeys). Nota: qui non si afferma se l'obiettivo che il
+  // cliente ha assegnato A QUEL SINGOLO integratore (campo "goal" della dichiarazione, indipendente
+  // dalla fase generale) sia coerente o meno — quel giudizio specifico spetta solo a
+  // checkGoalCoherence dentro computeSupplementAdvice, per evitare che i due motori si contraddicano
+  // mostrando due verdetti diversi sullo stesso integratore nella stessa schermata.
+  const alreadyTaking = [...existingKeys]
+    .filter(k => (SUPPLEMENT_GOAL_RELEVANCE[k] || []).includes(goal === 'mantenimento' ? 'benessere' : goal) && SUPPLEMENT_INFO[k])
+    .map(key => ({ key, ...SUPPLEMENT_INFO[key] }));
+
+  const dietNote = hasDietData === false && recommendations.some(r => r.key === 'proteine')
+    ? 'Non risulta ancora un piano alimentare assegnato dal tuo coach: parlane con lui, soprattutto se stai valutando un\'integrazione proteica.'
+    : null;
+
+  return {
+    needsProfileData: false,
+    goal, goalLabel: supplementGoalLabel(goal),
+    recommendations, alreadyTaking, dietNote,
+    disclaimer: SUPPLEMENT_DISCLAIMER,
   };
 }
 

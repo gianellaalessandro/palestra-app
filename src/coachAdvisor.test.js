@@ -11,7 +11,7 @@ import {
   computeTrainingLoad, generateRecommendations, computeMissingRequiredFields,
   computeDeloadPercent, suggestFoodsForNutrient, generateMealSuggestions,
   runCoachAdvisor, ACTIVITY_MULTIPLIERS, computeSupplementAdvice, SUPPLEMENT_DISCLAIMER,
-  supplementGoalLabel,
+  supplementGoalLabel, recommendSupplements,
 } from './coachAdvisor.js';
 
 const dstr = (daysAgo, from = Date.now()) => new Date(from - daysAgo * 86400000).toISOString().slice(0, 10);
@@ -902,7 +902,7 @@ describe('computeSupplementAdvice', () => {
   });
 
   it('effetti indesiderati segnalati dal cliente -> sempre in cautions, qualunque sostanza', () => {
-    const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g', sideEffects: 'gonfiore addominale' }] });
+    const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g', side_effects: 'gonfiore addominale' }] });
     expect(r.cautions.some(m => m.id === 'creatina-effetti-segnalati')).toBe(true);
   });
 
@@ -1004,6 +1004,12 @@ describe('computeSupplementAdvice', () => {
       const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Zinco magnesio', timing: 'sera' }] });
       expect(r.improvements.some(m => m.id === 'zma-timing')).toBe(false);
     });
+    it('regressione: "Zinco Magnesio B6" va classificato come ZMA, non come semplice magnesio (alias più specifico vince)', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Zinco Magnesio B6', timing: 'mattina' }] });
+      expect(r.improvements.some(m => m.id === 'zma-timing')).toBe(true);
+      expect(r.improvements.some(m => m.id === 'magnesio-timing')).toBe(false);
+      expect(r.unrecognized.length).toBe(0);
+    });
     it('multivitaminico: sempre riconosciuto con un consiglio informativo', () => {
       const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Multivitaminico' }] });
       expect(r.unrecognized.length).toBe(0);
@@ -1045,5 +1051,108 @@ describe('computeSupplementAdvice', () => {
       });
       expect(r.unrecognized.length).toBe(0);
     });
+  });
+});
+
+describe('recommendSupplements', () => {
+  const completeProfile = (fase) => ({ profile: { fase, activity_level: 'moderato', ai_goal_confirmed_at: new Date().toISOString() }, weightKg: 80, heightCm: 180, age: 30, gender: 'M' });
+
+  it('1. cliente con obiettivo massa muscolare (bulk) -> raccomanda creatina/proteine/aminoacidi', () => {
+    const r = recommendSupplements({ ...completeProfile('bulk'), existingSupplements: [] });
+    expect(r.needsProfileData).toBe(false);
+    expect(r.goal).toBe('massa');
+    const keys = r.recommendations.map(x => x.key);
+    expect(keys).toEqual(expect.arrayContaining(['creatina', 'proteine', 'aminoacidi']));
+  });
+
+  it('2. cliente in dimagrimento (cut) -> raccomanda proteine/elettroliti/caffeina', () => {
+    const r = recommendSupplements({ ...completeProfile('cut'), existingSupplements: [] });
+    expect(r.goal).toBe('dimagrimento');
+    const keys = r.recommendations.map(x => x.key);
+    expect(keys).toEqual(expect.arrayContaining(['proteine', 'elettroliti', 'caffeina']));
+    expect(keys).not.toContain('creatina');
+  });
+
+  it('3. cliente in mantenimento -> usa l\'elenco "benessere" (nessuna sostanza specifica per il mantenimento)', () => {
+    const r = recommendSupplements({ ...completeProfile('mantenimento'), existingSupplements: [] });
+    expect(r.goal).toBe('mantenimento');
+    const keys = r.recommendations.map(x => x.key);
+    expect(keys).toEqual(expect.arrayContaining(['omega3', 'vitaminaD', 'magnesio']));
+    expect(keys).not.toContain('creatina');
+  });
+
+  it('4. cliente che assume già creatina -> non riproposta come nuovo consiglio, ma confermata in alreadyTaking', () => {
+    const r = recommendSupplements({ ...completeProfile('bulk'), existingSupplements: [{ name: 'Creatina monoidrato' }] });
+    expect(r.recommendations.map(x => x.key)).not.toContain('creatina');
+    expect(r.alreadyTaking.map(x => x.key)).toContain('creatina');
+    expect(r.recommendations.map(x => x.key)).toEqual(expect.arrayContaining(['proteine', 'aminoacidi']));
+  });
+
+  it('5. cliente senza alcun integratore dichiarato -> alreadyTaking vuoto, raccomandazioni piene', () => {
+    const r = recommendSupplements({ ...completeProfile('bulk'), existingSupplements: [] });
+    expect(r.alreadyTaking).toEqual([]);
+    expect(r.recommendations.length).toBeGreaterThan(0);
+  });
+
+  it('6. cliente senza piano alimentare -> nota informativa solo se le proteine sono tra i consigli', () => {
+    const withoutDiet = recommendSupplements({ ...completeProfile('bulk'), hasDietData: false, existingSupplements: [] });
+    expect(withoutDiet.dietNote).not.toBeNull();
+    const withDiet = recommendSupplements({ ...completeProfile('bulk'), hasDietData: true, existingSupplements: [] });
+    expect(withDiet.dietNote).toBeNull();
+    const mantenimentoSenzaDieta = recommendSupplements({ ...completeProfile('mantenimento'), hasDietData: false, existingSupplements: [] });
+    expect(mantenimentoSenzaDieta.dietNote).toBeNull();
+  });
+
+  it('7. profilo incompleto (peso mancante) -> needsProfileData true, peso tra i campi mancanti, nessuna raccomandazione', () => {
+    const r = recommendSupplements({ profile: { fase: 'bulk', activity_level: 'moderato', ai_goal_confirmed_at: new Date().toISOString() }, weightKg: null, heightCm: 180, age: 30, gender: 'M', existingSupplements: [] });
+    expect(r.needsProfileData).toBe(true);
+    expect(r.missingRequiredFields).toContain('peso');
+    expect(r.recommendations).toBeUndefined();
+    expect(r.disclaimer).toBe(SUPPLEMENT_DISCLAIMER);
+  });
+
+  it('8. profilo completo -> needsProfileData false, raccomandazioni generate', () => {
+    const r = recommendSupplements({ ...completeProfile('cut'), existingSupplements: [] });
+    expect(r.needsProfileData).toBe(false);
+    expect(r.recommendations.length).toBeGreaterThan(0);
+  });
+
+  it('9. obiettivo non confermato dal coach (anche con dati fisici completi) -> chiede conferma, non fabbrica una lista', () => {
+    const r = recommendSupplements({ profile: { fase: 'bulk', activity_level: 'moderato', ai_goal_confirmed_at: null }, weightKg: 80, heightCm: 180, age: 30, gender: 'M', existingSupplements: [] });
+    expect(r.needsProfileData).toBe(true);
+    expect(r.needsGoalConfirmation).toBe(true);
+    expect(r.missingRequiredFields).toEqual([]);
+  });
+
+  it('bassa frequenza di allenamento -> esclude le sostanze specifiche per sforzi intensi (es. caffeina in dimagrimento)', () => {
+    const bassaFrequenza = recommendSupplements({ ...completeProfile('cut'), sessionsInWindow: 1, existingSupplements: [] });
+    expect(bassaFrequenza.recommendations.map(x => x.key)).not.toContain('caffeina');
+    expect(bassaFrequenza.recommendations.map(x => x.key)).toContain('proteine');
+
+    const altaFrequenza = recommendSupplements({ ...completeProfile('cut'), sessionsInWindow: 4, existingSupplements: [] });
+    expect(altaFrequenza.recommendations.map(x => x.key)).toContain('caffeina');
+  });
+
+  it('sessionsInWindow non noto (null) -> nessun filtro applicato, mai bloccare su un dato mancante', () => {
+    const r = recommendSupplements({ ...completeProfile('cut'), sessionsInWindow: null, existingSupplements: [] });
+    expect(r.recommendations.map(x => x.key)).toContain('caffeina');
+  });
+
+  it('ogni raccomandazione include nome, motivo, beneficio, indicazione di momento, mai un dosaggio', () => {
+    const r = recommendSupplements({ ...completeProfile('bulk'), existingSupplements: [] });
+    r.recommendations.forEach(item => {
+      expect(item.displayName).toBeTruthy();
+      expect(item.why).toBeTruthy();
+      expect(item.benefit).toBeTruthy();
+      expect(item.timing).toBeTruthy();
+      expect(JSON.stringify(item)).not.toMatch(/\d+\s*(g|mg|mcg|ui)\b/i);
+    });
+  });
+
+  it('il disclaimer è sempre presente, sia col gate attivo sia con le raccomandazioni', () => {
+    const gated = recommendSupplements({ profile: {}, existingSupplements: [] });
+    expect(gated.disclaimer).toBe(SUPPLEMENT_DISCLAIMER);
+    const full = recommendSupplements({ ...completeProfile('bulk'), existingSupplements: [] });
+    expect(full.disclaimer).toBe(SUPPLEMENT_DISCLAIMER);
   });
 });
