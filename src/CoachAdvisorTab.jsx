@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Activity, AlertCircle } from 'lucide-react';
 import { supabase } from './supabase';
 import { styles } from './App.jsx';
-import { runCoachAdvisor } from './coachAdvisor.js';
+import { runCoachAdvisor, supplementGoalLabel } from './coachAdvisor.js';
 
 const WINDOW_DAYS = 28;
 const FETCH_DAYS = 60; // finestra più ampia del calcolo: copre anche il periodo precedente per il trend
@@ -206,10 +206,6 @@ export default function CoachAdvisorTab({ client, measurements, workouts, sessio
 }
 
 const RELIABILITY_LABELS = { alta: 'Alta', media: 'Media', bassa: 'Bassa' };
-const SUPPLEMENT_GOAL_LABELS = {
-  massa: 'Aumento massa muscolare', dimagrimento: 'Dimagrimento', performance: 'Performance',
-  recupero: 'Recupero', forza: 'Forza', benessere: 'Benessere generale',
-};
 const BUCKET_LABELS = { positives: '✅ Punti positivi', improvements: '💡 Da migliorare', tips: '🧭 Suggerimenti', cautions: '⚠️ Attenzioni' };
 
 // Vista di sola lettura per il coach: integratori dichiarati dal cliente, ultima analisi Coach AI
@@ -262,7 +258,7 @@ function CoachSupplementsCard({ athleteId }) {
               <div key={s.id} className="bg-zinc-950 border border-zinc-800 rounded-lg p-2.5">
                 <div className="text-xs font-bold text-white">{s.name}{s.brand ? ` · ${s.brand}` : ''}</div>
                 <div className="text-[11px] text-zinc-500 mt-0.5">
-                  {[s.dosage, s.timing, s.goal ? SUPPLEMENT_GOAL_LABELS[s.goal] || s.goal : null].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
+                  {[s.dosage, s.timing, s.goal ? supplementGoalLabel(s.goal) : null].filter(Boolean).join(' · ') || 'Nessun dettaglio aggiuntivo'}
                 </div>
                 {s.side_effects && <div className="text-[11px] text-amber-400 mt-1">⚠️ {s.side_effects}</div>}
               </div>

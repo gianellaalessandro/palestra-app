@@ -2,7 +2,7 @@ import React, { useContext, useState, useEffect, useMemo, useRef, Suspense, lazy
 import { UserContext } from './AuthGate.jsx';
 import { supabase } from './supabase.js';
 import { X, Plus, Save } from 'lucide-react';
-import { computeRecoveryScore, computeDeloadPercent, SUPPLEMENT_DISCLAIMER } from './coachAdvisor.js';
+import { computeRecoveryScore, computeDeloadPercent, SUPPLEMENT_DISCLAIMER, SUPPLEMENT_GOALS, supplementGoalLabel } from './coachAdvisor.js';
 
 const DietTracker = lazy(() => import('./DietTracker.jsx'));
 const AthleteAdvisorView = lazy(() => import('./AthleteAdvisorView.jsx'));
@@ -375,16 +375,9 @@ function ProgressView({ athleteId, onClose }) {
 // nella schermata Coach AI (AthleteAdvisorView.jsx), che legge questi stessi dati — mai una
 // sezione "Integrazione" separata e scollegata dal resto del Coach AI, per esplicita richiesta.
 // Disponibile anche a clienti senza scheda di allenamento o piano alimentare: non dipende da
-// nessuno dei due.
-const SUPPLEMENT_GOALS = [
-  { id: 'massa', label: 'Aumento massa muscolare' },
-  { id: 'dimagrimento', label: 'Dimagrimento' },
-  { id: 'performance', label: 'Performance' },
-  { id: 'recupero', label: 'Recupero' },
-  { id: 'forza', label: 'Forza' },
-  { id: 'benessere', label: 'Benessere generale' },
-];
-const supplementGoalLabel = (id) => SUPPLEMENT_GOALS.find(g => g.id === id)?.label || id;
+// nessuno dei due. SUPPLEMENT_GOALS/supplementGoalLabel vivono in coachAdvisor.js: è lì che il
+// campo "obiettivo" viene anche usato per giudicare la coerenza dei consigli, unica fonte di verità
+// per evitare che id/etichette divergano tra form e motore.
 
 function SupplementForm({ initial, onSave, onCancel, saving }) {
   const [name, setName] = useState(initial?.name || '');

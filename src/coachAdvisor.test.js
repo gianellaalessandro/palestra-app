@@ -11,6 +11,7 @@ import {
   computeTrainingLoad, generateRecommendations, computeMissingRequiredFields,
   computeDeloadPercent, suggestFoodsForNutrient, generateMealSuggestions,
   runCoachAdvisor, ACTIVITY_MULTIPLIERS, computeSupplementAdvice, SUPPLEMENT_DISCLAIMER,
+  supplementGoalLabel,
 } from './coachAdvisor.js';
 
 const dstr = (daysAgo, from = Date.now()) => new Date(from - daysAgo * 86400000).toISOString().slice(0, 10);
@@ -941,5 +942,38 @@ describe('computeSupplementAdvice', () => {
     expect(r.unrecognized.length).toBe(0);
     const bySupplement = new Set([...r.positives, ...r.improvements, ...r.tips, ...r.cautions].map(m => m.supplement));
     expect(bySupplement.size).toBeGreaterThanOrEqual(4);
+  });
+
+  describe('coerenza con l\'obiettivo dichiarato per l\'integratore', () => {
+    it('creatina + obiettivo "massa" -> coerente (positivo)', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g', goal: 'massa' }] });
+      expect(r.positives.some(m => m.id === 'creatina-obiettivo-coerente')).toBe(true);
+    });
+    it('creatina + obiettivo "benessere" -> non coerente, ma solo un consiglio di verifica, non un attenzione', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g', goal: 'benessere' }] });
+      expect(r.tips.some(m => m.id === 'creatina-obiettivo-da-verificare')).toBe(true);
+      expect(r.cautions.some(m => m.id === 'creatina-obiettivo-da-verificare')).toBe(false);
+    });
+    it('vitamina D + obiettivo "benessere" -> coerente', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Vitamina D', dosage: '2000ui', goal: 'benessere' }] });
+      expect(r.positives.some(m => m.id === 'vitaminaD-obiettivo-coerente')).toBe(true);
+    });
+    it('vitamina D + obiettivo "forza" -> da verificare', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Vitamina D', dosage: '2000ui', goal: 'forza' }] });
+      expect(r.tips.some(m => m.id === 'vitaminaD-obiettivo-da-verificare')).toBe(true);
+    });
+    it('nessun obiettivo dichiarato -> nessun messaggio di coerenza (mai dedotto)', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Creatina', dosage: '5g' }] });
+      const all = [...r.positives, ...r.improvements, ...r.tips, ...r.cautions];
+      expect(all.some(m => m.id.includes('obiettivo'))).toBe(false);
+    });
+    it('proteine + obiettivo "dimagrimento" -> coerente', () => {
+      const r = computeSupplementAdvice({ age: 30, gender: 'M', weightKg: 80, supplements: [{ name: 'Whey protein', goal: 'dimagrimento' }] });
+      expect(r.positives.some(m => m.id === 'proteine-obiettivo-coerente')).toBe(true);
+    });
+    it('supplementGoalLabel: id noto -> etichetta leggibile, id ignoto -> l\'id stesso', () => {
+      expect(supplementGoalLabel('massa')).toBe('Aumento massa muscolare');
+      expect(supplementGoalLabel('boh')).toBe('boh');
+    });
   });
 });

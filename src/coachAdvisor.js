@@ -551,6 +551,57 @@ const SUPPLEMENT_ALIASES = {
   elettroliti: ['elettroliti', 'sali minerali', 'electrolyte'],
   caffeina: ['caffeina', 'caffeine', 'pre workout', 'pre-workout', 'preworkout'],
 };
+
+// Unica fonte di verità per gli obiettivi selezionabili nel form "🧪 Integrazione" (usata sia dal
+// form di raccolta dati sia dal motore di consigli sotto): evita che UI e regole divergano su id o
+// etichetta. Nome leggibile per ogni sostanza, per messaggi in linguaggio naturale.
+export const SUPPLEMENT_GOALS = [
+  { id: 'massa', label: 'Aumento massa muscolare' },
+  { id: 'dimagrimento', label: 'Dimagrimento' },
+  { id: 'performance', label: 'Performance' },
+  { id: 'recupero', label: 'Recupero' },
+  { id: 'forza', label: 'Forza' },
+  { id: 'benessere', label: 'Benessere generale' },
+];
+export function supplementGoalLabel(id) {
+  return SUPPLEMENT_GOALS.find(g => g.id === id)?.label || id;
+}
+const SUPPLEMENT_DISPLAY_NAMES = {
+  creatina: 'la creatina', proteine: 'le proteine in polvere', aminoacidi: 'gli aminoacidi',
+  omega3: "l'omega-3", vitaminaD: 'la vitamina D', magnesio: 'il magnesio',
+  elettroliti: 'gli elettroliti', caffeina: 'la caffeina',
+};
+
+// Obiettivi per cui ciascuna sostanza ha il supporto più solido in letteratura sportiva: usato
+// solo per un confronto informativo col campo "Obiettivo principale" che il cliente dichiara per
+// quell'integratore — mai per dire che una scelta è "sbagliata", solo per segnalare quando
+// l'obiettivo dichiarato non è tra quelli più comunemente associati a quella sostanza, cosi' il
+// cliente puo' verificarlo col coach invece di darlo per scontato.
+const SUPPLEMENT_GOAL_RELEVANCE = {
+  creatina: ['massa', 'forza', 'performance'],
+  proteine: ['massa', 'dimagrimento', 'recupero', 'performance'],
+  aminoacidi: ['massa', 'performance', 'recupero'],
+  omega3: ['recupero', 'benessere'],
+  vitaminaD: ['benessere'],
+  magnesio: ['recupero', 'benessere'],
+  elettroliti: ['performance', 'dimagrimento'],
+  caffeina: ['performance', 'forza', 'dimagrimento'],
+};
+
+// Senza un obiettivo dichiarato per quell'integratore, nessun messaggio: mai dedurre un giudizio di
+// coerenza su un dato che il cliente non ha fornito.
+function checkGoalCoherence(key, goal) {
+  if (!goal) return null;
+  const relevant = SUPPLEMENT_GOAL_RELEVANCE[key];
+  if (!relevant) return null;
+  const name = SUPPLEMENT_DISPLAY_NAMES[key] || key;
+  const goalLabel = supplementGoalLabel(goal);
+  if (relevant.includes(goal)) {
+    return suppMsg('positivo', `${key}-obiettivo-coerente`, `L'obiettivo che hai indicato per ${name} (${goalLabel}) è coerente con gli usi più supportati in letteratura per questa sostanza.`, { goal });
+  }
+  const altLabels = relevant.map(supplementGoalLabel).join(', ');
+  return suppMsg('consiglio', `${key}-obiettivo-da-verificare`, `Hai indicato "${goalLabel}" come obiettivo per ${name}, ma questa sostanza è più comunemente associata ad altri obiettivi (${altLabels}). Non è necessariamente una scelta sbagliata, ma può valere la pena verificarla con il tuo coach.`, { goal });
+}
 function matchSupplementKey(name) {
   const n = normalizeSupplementText(name);
   if (!n) return null;
@@ -672,7 +723,7 @@ const SUPPLEMENT_EVALUATORS = {
   magnesio(entry, ctx, dosage, timing) {
     const out = [];
     if (timing === 'mattina') {
-      out.push(suppMsg('miglioramento', 'magnesio-timing', 'Il magnesio viene spesso assunto la sera per un possibile supporto al rilassamento e al sonno: potresti valutare di spostarne l\'assunzione, se il tuo obiettivo include recupero o benessere generale.'));
+      out.push(suppMsg('miglioramento', 'magnesio-timing', 'Il magnesio viene spesso assunto la sera per un possibile supporto al rilassamento e al sonno: potresti valutare di spostarne l\'assunzione.'));
     }
     out.push(suppMsg('consiglio', 'magnesio-forma', 'Il dosaggio realmente efficace dipende anche dalla forma chimica (es. bisglicinato, citrato, ossido): un professionista può aiutarti a valutare la forma più adatta a te.'));
     return out;
@@ -747,6 +798,8 @@ export function computeSupplementAdvice({ age, gender, weightKg, supplements, pr
     const timing = matchTiming(entry.timing);
     const entryMessages = SUPPLEMENT_EVALUATORS[key](entry, ctx, dosage, timing).map(m => ({ ...m, supplement: entry.name }));
     messages.push(...entryMessages);
+    const goalMsg = checkGoalCoherence(key, entry.goal);
+    if (goalMsg) messages.push({ ...goalMsg, supplement: entry.name });
     if (entry.sideEffects && entry.sideEffects.trim()) {
       messages.push(suppMsg('attenzione', `${key}-effetti-segnalati`, `Hai segnalato un possibile effetto indesiderato con ${entry.name} ("${entry.sideEffects.trim()}"): parlane con il tuo coach o un professionista, soprattutto se persiste.`, {}));
     }
