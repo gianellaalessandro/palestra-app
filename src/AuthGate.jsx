@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense, lazy } from 'react';
 import { supabase } from './supabase.js';
 
 const AthleteView = lazy(() => import('./AthleteView.jsx'));
@@ -82,6 +82,11 @@ export default function AuthGate({ children }) {
         latestProfileRequestRef.current = null;
         setProfile(null);
         setLoading(false);
+        // Senza questo, "recuperoPassword" resterebbe bloccato a true dopo un logout partito dalla
+        // schermata di recupero (es. "Torna al login"): il prossimo login normale nella stessa scheda
+        // ritroverebbe il flag ancora attivo e l'utente resterebbe intrappolato su "Imposta nuova
+        // password" anche con una sessione del tutto normale.
+        setRecuperoPassword(false);
       }
     });
 
@@ -106,7 +111,7 @@ export default function AuthGate({ children }) {
     if (latestProfileRequestRef.current === userId) setLoading(false);
   };
 
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
     try {
       const { error } = await supabase.auth.signOut();
       if (error) console.error('Errore durante il logout:', error);
@@ -118,14 +123,24 @@ export default function AuthGate({ children }) {
       // Va rimossa comunque, anche se la chiamata remota fallisce (es. offline).
       localStorage.removeItem('gymtrainer-data-v1');
     }
-  };
+  }, []);
+
+  // refreshProfile legge session.user.id al momento della chiamata: è sicuro perché questa funzione
+  // viene esposta ai consumer solo tramite UserContext.Provider, che (vedi il return più sotto) viene
+  // montato solo quando "session" è già garantita non nulla; se la sessione termina, l'intero
+  // sottoalbero smonta insieme al Provider prima che "session" possa tornare null.
+  const refreshProfile = useCallback(() => loadProfile(session.user.id), [session]);
+
+  // Senza useMemo, questo oggetto sarebbe una nuova identità ad ogni render di AuthGate (incluso
+  // per stato locale non correlato come showSettings), facendo ri-renderizzare inutilmente ogni
+  // consumer di UserContext (App.jsx, AthleteView.jsx).
+  const contextValue = useMemo(
+    () => ({ session, profile, signOut, refreshProfile }),
+    [session, profile, signOut, refreshProfile]
+  );
 
   if (loading) {
-    return (
-      <div style={{ minHeight: '100vh', background: '#09090b', color: '#a1a1aa', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px' }}>
-        Caricamento...
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   // Va controllato prima di "!session": il link di recupero crea comunque una sessione
@@ -134,7 +149,12 @@ export default function AuthGate({ children }) {
   // Richiede anche "session" perché ImpostaNuovaPassword può fare signOut() (link scaduto/non
   // valido): senza questa condizione resterebbe bloccata lì anche a sessione ormai assente.
   if (recuperoPassword && session) {
-    return <ImpostaNuovaPassword onCompletato={() => setRecuperoPassword(false)} />;
+    return (
+      <ImpostaNuovaPassword
+        onCompletato={() => setRecuperoPassword(false)}
+        onAnnulla={() => setRecuperoPassword(false)}
+      />
+    );
   }
 
   if (!session) {
@@ -161,7 +181,7 @@ export default function AuthGate({ children }) {
   };
 
   return (
-    <UserContext.Provider value={{ session, profile, signOut, refreshProfile: () => loadProfile(session.user.id) }}>
+    <UserContext.Provider value={contextValue}>
       {isCoach ? children : <Suspense fallback={<LoadingScreen />}><AthleteView /></Suspense>}
 
       {isCoach && (
@@ -646,20 +666,29 @@ function AuthScreen() {
 // Schermata mostrata dopo che l'utente ha cliccato il link "password dimenticata" ricevuto via
 // email: Supabase apre una sessione di recupero (evento PASSWORD_RECOVERY, intercettata sopra)
 // valida solo per impostare una nuova password, non per usare subito l'app.
-function ImpostaNuovaPassword({ onCompletato }) {
+function ImpostaNuovaPassword({ onCompletato, onAnnulla }) {
   const [password, setPassword] = useState('');
   const [conferma, setConferma] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [annullando, setAnnullando] = useState(false);
 
   // Se il link di recupero è scaduto o già usato, updateUser fallisce sempre: senza questa via
   // di uscita l'unico modo per lasciare questa schermata sarebbe un reload della pagina.
   const handleAnnulla = async () => {
+    if (annullando) return;
+    setAnnullando(true);
     try {
       const { error } = await supabase.auth.signOut();
       if (error) console.error('Errore uscita da recupero password:', error);
     } catch (e) {
       console.error('Errore uscita da recupero password:', e);
+    } finally {
+      // Belt-and-suspenders rispetto al reset che avviene già nel listener onAuthStateChange
+      // (evento SIGNED_OUT in AuthGate): resettiamo esplicitamente anche qui così l'uscita dalla
+      // schermata di recupero non dipende unicamente dalla propagazione di quell'evento.
+      onAnnulla?.();
+      setAnnullando(false);
     }
   };
 
@@ -746,7 +775,8 @@ function ImpostaNuovaPassword({ onCompletato }) {
             <button
               type="button"
               onClick={handleAnnulla}
-              style={{ width: '100%', background: 'none', border: 'none', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer', padding: '4px 0' }}
+              disabled={loading || annullando}
+              style={{ width: '100%', background: 'none', border: 'none', color: '#a1a1aa', fontSize: '13px', cursor: 'pointer', padding: '4px 0', opacity: (loading || annullando) ? 0.5 : 1 }}
             >
               Torna al login
             </button>

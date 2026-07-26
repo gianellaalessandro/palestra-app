@@ -629,6 +629,8 @@ function SupplementsSection({ athleteId }) {
   const [pendingCatalogItem, setPendingCatalogItem] = useState(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const [deletingId, setDeletingId] = useState(null);
+  const deletingRef = useRef(false);
   const [favorites, setFavorites] = useState(() => loadFavoriteIds(athleteId));
 
   const load = async () => {
@@ -683,9 +685,23 @@ function SupplementsSection({ athleteId }) {
   };
 
   const handleDelete = async (id) => {
-    const { error } = await supabase.from('supplements').delete().eq('id', id);
-    if (error) console.error('Errore eliminazione integratore:', error);
-    load();
+    if (deletingRef.current) return;
+    if (!confirm('Eliminare questo integratore?')) return;
+    deletingRef.current = true; setDeletingId(id);
+    try {
+      const { error } = await supabase.from('supplements').delete().eq('id', id);
+      if (error) {
+        console.error('Errore eliminazione integratore:', error);
+        alert('Eliminazione non riuscita, riprova.');
+        return;
+      }
+      await load();
+    } catch (err) {
+      console.error('Errore eliminazione integratore:', err);
+      alert('Eliminazione non riuscita, riprova.');
+    } finally {
+      deletingRef.current = false; setDeletingId(null);
+    }
   };
 
   const editingItem = editingId ? items.find(i => i.id === editingId) : null;
@@ -733,7 +749,7 @@ function SupplementsSection({ athleteId }) {
                 </div>
                 <div style={{ display: 'flex', gap: '10px', flexShrink: 0, marginLeft: '10px' }}>
                   <button onClick={() => startEdit(it)} style={{ background: 'none', border: 'none', color: '#a1a1aa', fontSize: '11px', cursor: 'pointer', padding: 0 }}>Modifica</button>
-                  <button onClick={() => handleDelete(it.id)} style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '11px', cursor: 'pointer', padding: 0 }}>Elimina</button>
+                  <button onClick={() => handleDelete(it.id)} disabled={!!deletingId} style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '11px', cursor: deletingId ? 'default' : 'pointer', opacity: deletingId ? 0.5 : 1, padding: 0 }}>{deletingId === it.id ? 'Eliminazione...' : 'Elimina'}</button>
                 </div>
               </div>
             </div>

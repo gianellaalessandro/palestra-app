@@ -412,6 +412,21 @@ export function computeTrainingLoad(workoutSessions, windowDays = 28) {
 const PROTEIN_RANGE_G_PER_KG = [1.6, 2.2];
 const WEEKLY_PCT_RANGE = { bulk: [0.25, 0.5], cut: [-1, -0.5] };
 
+function classifyPerKg(perKg, range) {
+  if (perKg == null) return null;
+  if (perKg < range[0]) return 'basso';
+  if (perKg > range[1]) return 'alto';
+  return 'adeguato';
+}
+
+// Arrotonda un valore assoluto (g o mg) a "per kg di peso corporeo" con 2 decimali. weightKg deve
+// essere strettamente positivo perché il risultato abbia senso (nessuna divisione per zero o per
+// pesi negativi non plausibili): stessa guardia già usata da tutti i chiamanti prima di questa
+// estrazione.
+function roundPerKg(value, weightKg) {
+  return (value != null && weightKg > 0) ? Math.round((value / weightKg) * 100) / 100 : null;
+}
+
 // Regole soglia-per-soglia da letteratura sportiva concordata col coach. Ogni voce porta i
 // numeri reali che l'hanno fatta scattare (`basis`): nessun consiglio senza i dati che lo
 // giustificano, nessuna frase generica.
@@ -479,8 +494,8 @@ export function generateRecommendations({ fase, weightTrend, tdee, avgLoggedKcal
     }
   }
   if (avgLoggedProtein != null && weightKg > 0) {
-    const perKg = Math.round((avgLoggedProtein / weightKg) * 100) / 100;
-    if (perKg < PROTEIN_RANGE_G_PER_KG[0]) {
+    const perKg = roundPerKg(avgLoggedProtein, weightKg);
+    if (classifyPerKg(perKg, PROTEIN_RANGE_G_PER_KG) === 'basso') {
       recs.push({
         id: 'proteine-basse', severity: 'action',
         message: `L'apporto proteico medio è di circa ${perKg} g/kg, sotto il range consigliato (1.6-2.2 g/kg) per il volume di allenamento svolto: aumenta le proteine nei prossimi pasti.`,
@@ -817,7 +832,7 @@ const SUPPLEMENT_EVALUATORS = {
       out.push(suppMsg('attenzione', 'caffeina-timing-sera', 'Assumere caffeina nel tardo pomeriggio/sera può generalmente interferire con la qualità del sonno, che è a sua volta importante per il recupero: potresti valutare di anticiparne l\'assunzione.'));
     }
     if (dosage?.mg != null) {
-      const perKg = ctx.weightKg > 0 ? Math.round((dosage.mg / ctx.weightKg) * 100) / 100 : null;
+      const perKg = roundPerKg(dosage.mg, ctx.weightKg);
       if (dosage.mg > 400) {
         out.push(suppMsg('attenzione', 'caffeina-dose-alta', `Il dosaggio dichiarato (~${Math.round(dosage.mg)}mg/giorno) è sopra il range comunemente considerato prudente per un adulto da tutte le fonti (caffè, tè, pre-workout: circa 400mg/giorno). Valuta con un professionista se è appropriato per te.`, { mg: dosage.mg, perKg }));
       } else if (perKg != null && perKg > 6) {
@@ -1164,20 +1179,13 @@ const CARB_RANGE_G_PER_KG = [3, 6]; // range informativo per chi si allena regol
 const FAT_RANGE_G_PER_KG = [0.8, 1.2]; // soglia minima comunemente citata per la salute ormonale
 const KCAL_STATUS_MARGIN = 150; // stessa soglia già usata da runCoachAdvisor per deficit/surplus/mantenimento
 
-function classifyPerKg(perKg, range) {
-  if (perKg == null) return null;
-  if (perKg < range[0]) return 'basso';
-  if (perKg > range[1]) return 'alto';
-  return 'adeguato';
-}
-
 export function analyzeLoggedNutrition({ avgKcal, avgProtein, avgCarbs, avgFat, daysLogged, weightKg, tdee, calorieTarget }) {
   if (!daysLogged) return { hasData: false };
 
   const weight = inPlausibleRange(weightKg != null ? Number(weightKg) : null, 'weightKg') ? Number(weightKg) : null;
-  const proteinPerKg = (avgProtein != null && weight) ? Math.round((avgProtein / weight) * 100) / 100 : null;
-  const carbsPerKg = (avgCarbs != null && weight) ? Math.round((avgCarbs / weight) * 100) / 100 : null;
-  const fatPerKg = (avgFat != null && weight) ? Math.round((avgFat / weight) * 100) / 100 : null;
+  const proteinPerKg = roundPerKg(avgProtein, weight);
+  const carbsPerKg = roundPerKg(avgCarbs, weight);
+  const fatPerKg = roundPerKg(avgFat, weight);
 
   const target = calorieTarget ?? tdee ?? null;
   let calorieStatus = null;

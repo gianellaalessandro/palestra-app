@@ -577,11 +577,18 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
   // aprendo e chiudendo senza aver toccato nulla), mentre una scheda NUOVA con nome/descrizione già
   // scritti ma zero blocchi non darebbe alcun avviso perdendo comunque quei dati. Confrontiamo
   // invece lo stato attuale con l'istantanea catturata al primo render.
+  // Le immagini esercizio (data-URL base64, potenzialmente decine di KB l'una) non vanno mai
+  // ri-serializzate per intero solo per un controllo di "sporco": basta una proxy economica
+  // (la lunghezza) che distingua comunque "immagine aggiunta/rimossa/cambiata".
+  const snapshotForDirtyCheck = () => ({
+    name, description, frequency, validityDays,
+    blocks: blocks.map(b => ({ ...b, exercises: b.exercises.map(e => ({ ...e, image: e.image ? e.image.length : 0 })) })),
+  });
   const initialSnapshotRef = useRef(null);
   if (initialSnapshotRef.current === null) {
-    initialSnapshotRef.current = JSON.stringify({ name, description, frequency, validityDays, blocks });
+    initialSnapshotRef.current = JSON.stringify(snapshotForDirtyCheck());
   }
-  const isDirty = JSON.stringify({ name, description, frequency, validityDays, blocks }) !== initialSnapshotRef.current;
+  const isDirty = JSON.stringify(snapshotForDirtyCheck()) !== initialSnapshotRef.current;
   const dirtyRef = useRef(isDirty);
   useEffect(() => { dirtyRef.current = isDirty; });
   useEffect(() => {
@@ -592,40 +599,52 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
 
-  const updateBlockAt = useCallback((i, next) => {
-    setBlocks(bs => bs.map((b, j) => j === i ? next : b));
+  // Riferimento sempre aggiornato a "blocks" per gli handler stabili (useCallback con dipendenze
+  // vuote) che devono leggere lo stato più recente senza richiedere "blocks" tra le dipendenze:
+  // altrimenti cambierebbero identità a ogni modifica, ad ogni tasto premuto, vanificando il
+  // React.memo di SortableBlock/ExerciseEntryEditor su TUTTI i blocchi, non solo su quello toccato.
+  const blocksRef = useRef(blocks);
+  useEffect(() => { blocksRef.current = blocks; });
+
+  const updateBlock = useCallback((next) => {
+    setBlocks(bs => bs.map(b => b.id === next.id ? next : b));
   }, []);
 
   const addBlock = (mode) => {
     setBlocks(bs => [...bs, createBlock(mode)]);
     setModePickerOpen(false);
   };
-  const duplicateBlock = (i) => {
+  const duplicateBlock = useCallback((i) => {
     setBlocks(bs => {
       const src = bs[i];
       const copy = { ...src, id: uid(), exercises: src.exercises.map(e => ({ ...e, id: uid() })) };
       const next = [...bs]; next.splice(i + 1, 0, copy); return next;
     });
-  };
-  const copyBlock = (i) => setClipboard(blocks[i]);
-  const pasteBlockAfter = (i) => {
+  }, []);
+  const copyBlock = useCallback((i) => setClipboard(blocksRef.current[i]), []);
+  const pasteBlockAfter = useCallback((i) => {
     if (!clipboard) return;
     const copy = { ...clipboard, id: uid(), exercises: clipboard.exercises.map(e => ({ ...e, id: uid() })) };
     setBlocks(bs => { const next = [...bs]; next.splice(i + 1, 0, copy); return next; });
-  };
-  const deleteBlock = (i) => {
+  }, [clipboard]);
+  const deleteBlock = useCallback((i) => {
     try {
       if (!confirm('Eliminare questo blocco?')) return;
       setBlocks(bs => bs.filter((_, j) => j !== i));
     } catch (err) { console.error('Errore eliminazione blocco:', err); }
-  };
-  const moveBlock = (i, dir) => {
+  }, []);
+  const moveBlock = useCallback((i, dir) => {
     setBlocks(bs => {
       const j = i + dir;
       if (j < 0 || j >= bs.length) return bs;
       return arrayMove(bs, i, j);
     });
-  };
+  }, []);
+  // "moveBlock" prende già una direzione fissa per pulsante: la si applica una sola volta qui
+  // (non dentro la .map() dei blocchi) così onMoveUp/onMoveDown restano lo stesso riferimento
+  // di funzione per ogni blocco, invece di una wrapper ricreata ad ogni render.
+  const moveBlockUp = useCallback((i) => moveBlock(i, -1), [moveBlock]);
+  const moveBlockDown = useCallback((i) => moveBlock(i, 1), [moveBlock]);
 
   const handleDragEnd = (event) => {
     const { active, over } = event;
@@ -638,7 +657,7 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
     });
   };
 
-  const openPicker = (blockIndex, exIndex) => setPickerTarget({ blockIndex, exIndex });
+  const openPicker = useCallback((blockIndex, exIndex) => setPickerTarget({ blockIndex, exIndex }), []);
   const pickFromLibrary = (libEx) => {
     if (!pickerTarget) return;
     const { blockIndex, exIndex } = pickerTarget;
@@ -664,7 +683,7 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
     return { id: workout?.id, name, description, validityDays, frequency, createdAt, expiresAt, exercises: cleaned, updatedAt: now };
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (submittingRef.current) return;
     try {
       const cleaned = cleanBlocks(blocks);
@@ -673,12 +692,13 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
       setErrors([]);
       submittingRef.current = true;
       setIsSaving(true);
-      onSave(buildPayload());
+      await onSave(buildPayload());
     } catch (err) {
-      submittingRef.current = false;
-      setIsSaving(false);
       console.error('Errore salvataggio scheda:', err);
       setErrors(['Errore imprevisto durante il salvataggio. Riprova.']);
+    } finally {
+      submittingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -771,13 +791,13 @@ function WorkoutBuilderInner({ workout, exerciseLibrary, onSave, onCancel, onOpe
               block={block}
               index={i}
               total={blocks.length}
-              onChange={next => updateBlockAt(i, next)}
+              onChange={updateBlock}
               onDuplicate={duplicateBlock}
               onCopy={copyBlock}
               onPaste={pasteBlockAfter}
               onDelete={deleteBlock}
-              onMoveUp={(idx) => moveBlock(idx, -1)}
-              onMoveDown={(idx) => moveBlock(idx, 1)}
+              onMoveUp={moveBlockUp}
+              onMoveDown={moveBlockDown}
               onOpenPicker={openPicker}
               clipboardAvailable={!!clipboard}
             />

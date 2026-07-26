@@ -731,10 +731,9 @@ async function fetchProductByBarcode(barcode) {
   }
 }
 
-function todayStr() {
-  const d = new Date();
-  const off = d.getTimezoneOffset();
-  const local = new Date(d.getTime() - off * 60000);
+function todayStr(base = new Date()) {
+  const off = base.getTimezoneOffset();
+  const local = new Date(base.getTime() - off * 60000);
   return local.toISOString().slice(0, 10);
 }
 
@@ -1287,7 +1286,9 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
   // degli ultimi 7 giorni, cosa ha fatto bene o cosa correggere rispetto al target del coach.
   const loadWeeklyReport = async () => {
     setLoadingWeeklyReport(true);
-    const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+    // Data locale (come todayStr()) e non UTC, altrimenti per utenti avanti rispetto a UTC la
+    // finestra "ultimi 7 giorni" può disallinearsi di un giorno rispetto ai log_date salvati.
+    const since = todayStr(new Date(Date.now() - 7 * 86400000));
     const { data: rows, error } = await supabase.from('food_log').select('kcal,protein,carbs,fat,log_date').eq('user_id', userId).gte('log_date', since);
     if (error) { console.error('Errore caricamento report settimanale:', error); setLoadingWeeklyReport(false); return; }
     const intake = computeLoggedIntakeAverages(rows || [], 7);
@@ -1447,7 +1448,10 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
     const byCategory = (food) => !activeCategory || food.cat === activeCategory;
     if (!q) {
       if (!activeCategory) return [];
-      return FOODS.filter(byCategory).slice(0, 30);
+      const coachByCategory = coachFoods.filter(byCategory);
+      const seen = new Set(coachByCategory.map(f => f.n.toLowerCase()));
+      const genericByCategory = FOODS.filter(food => byCategory(food) && !seen.has(food.n.toLowerCase()));
+      return [...coachByCategory, ...genericByCategory].slice(0, 30);
     }
     const coachMatches = coachFoods.filter(food => byCategory(food) && food.n.toLowerCase().includes(q));
     let genericMatches = FOODS.filter(food => byCategory(food) && food.n.toLowerCase().includes(q));
@@ -1614,11 +1618,17 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
     });
     if (!rows.length) return;
     setSaving(true);
-    const { error } = await supabase.from('food_log').insert(rows);
-    if (error) { console.error('Errore aggiunta prodotti scansionati:', error); alert('Errore durante il salvataggio, riprova.'); }
-    else setScanQueue([]);
-    setSaving(false);
-    loadEntries(); loadHistory();
+    try {
+      const { error } = await supabase.from('food_log').insert(rows);
+      if (error) { console.error('Errore aggiunta prodotti scansionati:', error); alert('Errore durante il salvataggio, riprova.'); }
+      else setScanQueue([]);
+      loadEntries(); loadHistory();
+    } catch (e) {
+      console.error('Errore aggiunta prodotti scansionati:', e);
+      alert('Errore durante il salvataggio, riprova.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const toggleFavorite = async (food) => {
@@ -1635,10 +1645,13 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
 
   const copyPreviousMeal = async () => {
     if (!previousMealDate || saving) return;
+    // Se oggi c'è già qualcosa nel diario, evita duplicazioni da doppio tap.
+    if (entries.length > 0 && !confirm('Sei sicuro di voler copiare di nuovo il pasto precedente? Verrà aggiunto un secondo set di alimenti.')) return;
     setSaving(true);
     try {
       const { data: prevEntries, error: fetchError } = await supabase.from('food_log').select('*').eq('user_id', userId).eq('log_date', previousMealDate);
-      if (fetchError || !prevEntries?.length) { alert('Nessun pasto precedente da copiare.'); return; }
+      if (fetchError) { alert('Errore nel recupero del pasto precedente, riprova.'); return; }
+      if (!prevEntries?.length) { alert('Nessun pasto precedente da copiare.'); return; }
       const rows = prevEntries.map(e => ({
         user_id: userId, log_date: date, food_name: e.food_name, grams: e.grams, kcal: e.kcal, protein: e.protein, carbs: e.carbs, fat: e.fat,
         sugars: e.sugars, saturated_fat: e.saturated_fat, fiber: e.fiber, salt: e.salt,
@@ -1654,34 +1667,51 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
   const addEntry = async () => {
     if (!selected || !preview || saving) return;
     setSaving(true);
-    await supabase.from('food_log').insert({
-      user_id: userId, log_date: date, food_name: selected.n + (grams ? ' (' + grams + 'g)' : ''),
-      grams: parseFloat(grams) || 0, kcal: preview.kcal, protein: preview.p, carbs: preview.c, fat: preview.f,
-      sugars: preview.sugars ?? null, saturated_fat: preview.sat ?? null, fiber: preview.fiber ?? null, salt: preview.salt ?? null,
-      note: note.trim() || null,
-    });
-    setSelected(null); setGrams(''); setUnitQty('1'); setQuery(''); setNote(''); setSaving(false);
-    loadEntries(); loadHistory();
+    try {
+      const { error } = await supabase.from('food_log').insert({
+        user_id: userId, log_date: date, food_name: selected.n + (grams ? ' (' + grams + 'g)' : ''),
+        grams: parseFloat(grams) || 0, kcal: preview.kcal, protein: preview.p, carbs: preview.c, fat: preview.f,
+        sugars: preview.sugars ?? null, saturated_fat: preview.sat ?? null, fiber: preview.fiber ?? null, salt: preview.salt ?? null,
+        note: note.trim() || null,
+      });
+      if (error) { console.error('Errore aggiunta alimento:', error); alert('Errore durante il salvataggio, riprova.'); return; }
+      setSelected(null); setGrams(''); setUnitQty('1'); setQuery(''); setNote('');
+      loadEntries(); loadHistory();
+    } catch (e) {
+      console.error('Errore aggiunta alimento:', e);
+      alert('Errore durante il salvataggio, riprova.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const addCustom = async () => {
     const k = parseFloat(custom.kcal) || 0;
     if (!custom.name.trim() || k <= 0 || saving) return;
     setSaving(true);
-    await supabase.from('food_log').insert({
-      user_id: userId, log_date: date, food_name: custom.name.trim(), grams: 0, kcal: k,
-      protein: Math.max(0, parseFloat(custom.p) || 0),
-      carbs: Math.max(0, parseFloat(custom.c) || 0),
-      fat: Math.max(0, parseFloat(custom.f) || 0),
-      note: note.trim() || null,
-    });
-    setCustom({ name: '', kcal: '', p: '', c: '', f: '' });
-    setShowCustom(false); setNote(''); setSaving(false);
-    loadEntries(); loadHistory();
+    try {
+      const { error } = await supabase.from('food_log').insert({
+        user_id: userId, log_date: date, food_name: custom.name.trim(), grams: 0, kcal: k,
+        protein: Math.max(0, parseFloat(custom.p) || 0),
+        carbs: Math.max(0, parseFloat(custom.c) || 0),
+        fat: Math.max(0, parseFloat(custom.f) || 0),
+        note: note.trim() || null,
+      });
+      if (error) { console.error('Errore aggiunta alimento personalizzato:', error); alert('Errore durante il salvataggio, riprova.'); return; }
+      setCustom({ name: '', kcal: '', p: '', c: '', f: '' });
+      setShowCustom(false); setNote('');
+      loadEntries(); loadHistory();
+    } catch (e) {
+      console.error('Errore aggiunta alimento personalizzato:', e);
+      alert('Errore durante il salvataggio, riprova.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const deleteEntry = async (id) => {
-    await supabase.from('food_log').delete().eq('id', id);
+    const { error } = await supabase.from('food_log').delete().eq('id', id);
+    if (error) { console.error('Errore eliminazione alimento:', error); alert("Errore durante l'eliminazione, riprova."); return; }
     loadEntries(); loadHistory();
   };
 
@@ -1794,8 +1824,8 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
               <div style={{ marginBottom: '14px' }}>
                 <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.15em', color: '#71717a', marginBottom: '8px', fontWeight: 'bold' }}>🕐 Usati di recente</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {recentFoods.slice(0, 5).map((food, i) => (
-                    <FoodRow key={i} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={favoriteKeys.has(foodKey(food))} />
+                  {recentFoods.slice(0, 5).map((food) => (
+                    <FoodRow key={foodKey(food)} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={favoriteKeys.has(foodKey(food))} />
                   ))}
                 </div>
               </div>
@@ -1805,8 +1835,8 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
               <div style={{ marginBottom: '14px' }}>
                 <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.15em', color: '#71717a', marginBottom: '8px', fontWeight: 'bold' }}>🔥 Più usati</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {mostUsedFoods.slice(0, 5).map((food, i) => (
-                    <FoodRow key={i} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={favoriteKeys.has(foodKey(food))} useCount={food.useCount} />
+                  {mostUsedFoods.slice(0, 5).map((food) => (
+                    <FoodRow key={foodKey(food)} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={favoriteKeys.has(foodKey(food))} useCount={food.useCount} />
                   ))}
                 </div>
               </div>
@@ -1865,8 +1895,8 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
             )}
             {sortedResults.length > 0 && !selected && (
               <div style={{ marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {sortedResults.map((food, i) => (
-                  <FoodRow key={i} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={favoriteKeys.has(foodKey(food))} />
+                {sortedResults.map((food) => (
+                  <FoodRow key={foodKey(food)} food={food} onSelect={selectFood} onToggleFavorite={toggleFavorite} isFavorite={favoriteKeys.has(foodKey(food))} />
                 ))}
                 {hasMoreOnline && (
                   <button onClick={loadMoreOnline} disabled={loadingMoreOnline} style={{ padding: '10px', background: 'transparent', border: '1px dashed #3f3f46', borderRadius: '10px', color: '#71717a', fontSize: '12px', cursor: 'pointer' }}>

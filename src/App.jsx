@@ -5,7 +5,7 @@ import {
   Ruler, Dumbbell, Calendar, TrendingUp, TrendingDown, Play, Video, ChevronRight,
   User, Search, BarChart3, Clock, Repeat, Layers, FileText,
   Utensils, Pill, Target, Settings, ChevronLeft, Copy,
-  MessageCircle, Check, Heart, Send, Bell, Smile, Frown, Meh
+  MessageCircle, Heart, Send, Smile, Frown, Meh
 } from 'lucide-react';
  import { LineChart, Line, BarChart, Bar as RechartsBar, ComposedChart, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { supabase } from './supabase';
@@ -383,6 +383,11 @@ export default function App() {
   // completo della tabella ogni volta che un atleta di un altro coach scrive/fa un check-in.
   const clientIdsRef = useRef(new Set());
   useEffect(() => { clientIdsRef.current = new Set((data?.clients || []).map(c => c.id)); }, [data?.clients]);
+  // Contatore di generazione per cliente: protegge il caricamento del dettaglio cliente (sotto)
+  // da "ultima risposta vince" invece di "ultima richiesta vince" (riapertura rapida dello stesso
+  // cliente, risposte di rete fuori ordine) — e viene bumpato anche da deleteClient, così una
+  // fetch già in volo per un cliente appena eliminato non ne resuscita i dati dopo la cancellazione.
+  const clientLoadGenRef = useRef({});
   const [view, setView] = useState({ name: 'home' });
   const [search, setSearch] = useState('');
   const [templates, setTemplates] = useState([]);
@@ -572,6 +577,9 @@ useEffect(() => {
   useEffect(() => {
   if (view.name !== 'client' || !view.clientId) return;
   const clientId = view.clientId;
+  const myGeneration = (clientLoadGenRef.current[clientId] || 0) + 1;
+  clientLoadGenRef.current[clientId] = myGeneration;
+  const isStale = () => clientLoadGenRef.current[clientId] !== myGeneration;
 
   // Fetch iniziale
   const load = async () => {
@@ -579,16 +587,21 @@ useEffect(() => {
     // lanciarle in parallelo invece che in sequenza evita di sommare 4 round-trip di rete uno
     // dietro l'altro ogni volta che si apre la scheda di un cliente.
     const [
-      { data: rows },
-      { data: wrows },
-      { data: srows },
-      { data: trow },
+      { data: rows, error: mErr },
+      { data: wrows, error: wErr },
+      { data: srows, error: sErr },
+      { data: trow, error: tErr },
     ] = await Promise.all([
       supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true }),
       supabase.from('workouts').select('*').eq('athlete_id', clientId).order('created_at', { ascending: false }),
       supabase.from('workout_sessions').select('*').eq('athlete_id', clientId).order('date', { ascending: true }),
       supabase.from('nutrition_targets').select('*').eq('athlete_id', clientId).maybeSingle(),
     ]);
+    if (isStale()) return;
+    if (mErr) console.error('Errore caricamento misure:', mErr);
+    if (wErr) console.error('Errore caricamento schede:', wErr);
+    if (sErr) console.error('Errore caricamento sessioni:', sErr);
+    if (tErr) console.error('Errore caricamento target nutrizionali:', tErr);
     if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
     if (wrows) setData(d => ({ ...d, workouts: { ...d.workouts, [clientId]: wrows.map(mapSupabaseWorkout) } }));
     if (srows) {
@@ -605,21 +618,27 @@ useEffect(() => {
       });
       setData(d => ({ ...d, sessions: { ...d.sessions, [clientId]: grouped } }));
     }
-    setData(d => ({ ...d, nutritionTargets: { ...d.nutritionTargets, [clientId]: mapSupabaseTargets(trow) } }));
+    if (!tErr) setData(d => ({ ...d, nutritionTargets: { ...d.nutritionTargets, [clientId]: mapSupabaseTargets(trow) } }));
   };
   load();
 
   // Realtime per questo atleta
   const reloadMeasurements = async () => {
-    const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+    const { data: rows, error } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+    if (isStale()) return;
+    if (error) { console.error('Errore ricarica misure:', error); return; }
     if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
   };
   const reloadWorkouts = async () => {
-    const { data: wrows } = await supabase.from('workouts').select('*').eq('athlete_id', clientId).order('created_at', { ascending: false });
+    const { data: wrows, error } = await supabase.from('workouts').select('*').eq('athlete_id', clientId).order('created_at', { ascending: false });
+    if (isStale()) return;
+    if (error) { console.error('Errore ricarica schede:', error); return; }
     if (wrows) setData(d => ({ ...d, workouts: { ...d.workouts, [clientId]: wrows.map(mapSupabaseWorkout) } }));
   };
   const reloadSessions = async () => {
-    const { data: srows } = await supabase.from('workout_sessions').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+    const { data: srows, error } = await supabase.from('workout_sessions').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
+    if (isStale()) return;
+    if (error) { console.error('Errore ricarica sessioni:', error); return; }
     if (srows) {
       const grouped = {};
       srows.forEach(s => {
@@ -631,7 +650,9 @@ useEffect(() => {
     }
   };
   const reloadTargets = async () => {
-    const { data: trow } = await supabase.from('nutrition_targets').select('*').eq('athlete_id', clientId).maybeSingle();
+    const { data: trow, error } = await supabase.from('nutrition_targets').select('*').eq('athlete_id', clientId).maybeSingle();
+    if (isStale()) return;
+    if (error) { console.error('Errore ricarica target nutrizionali:', error); return; }
     setData(d => ({ ...d, nutritionTargets: { ...d.nutritionTargets, [clientId]: mapSupabaseTargets(trow) } }));
   };
 
@@ -663,6 +684,9 @@ useEffect(() => {
       const { error } = await supabase.from('profiles').delete().eq('id', id);
       if (error) { console.error('Errore eliminazione cliente:', error); alert('Eliminazione non riuscita, riprova.'); return; }
     }
+    // Invalida qualunque fetch del dettaglio cliente ancora in volo per questo id: senza questo,
+    // una risposta di rete arrivata dopo l'eliminazione "resusciterebbe" i dati appena rimossi.
+    clientLoadGenRef.current[id] = (clientLoadGenRef.current[id] || 0) + 1;
     setData(d => {
       const { [id]: _m, ...mRest } = d.measurements;
       const { [id]: _w, ...wRest } = d.workouts;
@@ -703,7 +727,7 @@ useEffect(() => {
   };
 const addMeasurement = async (clientId, m) => {
     try {
-      const { error } = await supabase.from('measurements').insert({
+      const { data: row, error } = await supabase.from('measurements').insert({
         athlete_id: clientId, coach_id: coachId, date: m.date, notes: m.notes || null, type: m.type || 'full',
         weight: m.body?.weight || null, height: m.body?.height || null, bmi: m.body?.bmi || null,
         fat_mass: m.body?.bodyFat || null, lean_mass: m.body?.leanMass || null,
@@ -716,10 +740,18 @@ const addMeasurement = async (clientId, m) => {
         right_thigh: m.circ?.thighR || null, left_thigh: m.circ?.thighL || null,
         right_calf: m.circ?.calfR || null, left_calf: m.circ?.calfL || null,
         ...photosToColumns(m.photos),
-      });
+      }).select().single();
       if (error) { console.error('Errore salvataggio:', error); alert('Salvataggio misurazione non riuscito, riprova.'); return; }
-      const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
-      if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
+      // Usa direttamente la riga che l'insert restituisce invece di ririchiedere l'intera lista
+      // delle misurazioni del cliente: stesso risultato, un round-trip di rete invece di due.
+      const mapped = mapSupabaseMeasurement(row);
+      setData(d => ({
+        ...d,
+        measurements: {
+          ...d.measurements,
+          [clientId]: [...(d.measurements[clientId] || []), mapped].sort((a, b) => new Date(a.date) - new Date(b.date)),
+        },
+      }));
     } catch (err) { console.error('Errore misurazione:', err); alert('Salvataggio misurazione non riuscito, riprova.'); }
   };
   const deleteMeasurement = async (clientId, mid) => {
@@ -747,12 +779,20 @@ const addMeasurement = async (clientId, m) => {
         right_thigh: m.circ.thighR || null, left_thigh: m.circ.thighL || null,
         right_calf: m.circ.calfR || null, left_calf: m.circ.calfL || null,
       });
-      const { error } = await supabase.from('measurements').update(payload).eq('id', mid);
+      const { data: row, error } = await supabase.from('measurements').update(payload).eq('id', mid).select().single();
       if (error) { console.error('Errore aggiornamento:', error); alert('Salvataggio misurazione non riuscito, riprova.'); return; }
-      const { data: rows } = await supabase.from('measurements').select('*').eq('athlete_id', clientId).order('date', { ascending: true });
-      if (rows) setData(d => ({ ...d, measurements: { ...d.measurements, [clientId]: rows.map(mapSupabaseMeasurement) } }));
+      // Sostituisce solo la riga aggiornata con quella restituita da Supabase, poi riordina per
+      // data (può essere cambiata) invece di ririchiedere l'intera lista dal server.
+      const mapped = mapSupabaseMeasurement(row);
+      setData(d => ({
+        ...d,
+        measurements: {
+          ...d.measurements,
+          [clientId]: (d.measurements[clientId] || []).map(x => x.id === mid ? mapped : x).sort((a, b) => new Date(a.date) - new Date(b.date)),
+        },
+      }));
     } catch (err) { console.error('Errore misurazione:', err); alert('Salvataggio misurazione non riuscito, riprova.'); }
-  }; 
+  };
   const saveAsTemplate = async (w) => {
     if (!coachId) return;
     const payload = {
@@ -789,31 +829,35 @@ const addMeasurement = async (clientId, m) => {
   };
   const assignTemplateToClients = async (t, clientIds) => {
     if (!coachId) return { ok: 0, fail: clientIds.length };
-    let ok = 0, fail = 0;
-    for (const clientId of clientIds) {
-      try {
-        const payload = {
-          athlete_id: clientId,
-          coach_id: coachId,
-          name: t.name,
-          description: t.description || null,
-          validity_days: t.validity_days || 30,
-          frequency: t.frequency || 3,
-          exercises: t.exercises || [],
-          expires_at: new Date(Date.now() + (t.validity_days || 30) * 86400000).toISOString(),
-          updated_at: new Date().toISOString(),
-        };
-        const { data: row, error } = await supabase.from('workouts').insert(payload).select().single();
-        if (error) throw error;
-        ok++;
-        const mapped = mapSupabaseWorkout(row);
-        setData(d => ({ ...d, workouts: { ...d.workouts, [clientId]: [...(d.workouts[clientId] || []), mapped] } }));
-      } catch (err) {
-        console.error(`Errore assegnazione scheda al cliente ${clientId}:`, err);
-        fail++;
-      }
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + (t.validity_days || 30) * 86400000).toISOString();
+    const payloads = clientIds.map(clientId => ({
+      athlete_id: clientId,
+      coach_id: coachId,
+      name: t.name,
+      description: t.description || null,
+      validity_days: t.validity_days || 30,
+      frequency: t.frequency || 3,
+      exercises: t.exercises || [],
+      expires_at: expiresAt,
+      updated_at: now,
+    }));
+    // Un'unica insert con l'intero array invece di N round-trip di rete sequenziali, uno per
+    // cliente selezionato: stesso costo di rete sia che si assegni a 1 cliente sia a 20.
+    const { data: rows, error } = await supabase.from('workouts').insert(payloads).select();
+    if (error) {
+      console.error('Errore assegnazione scheda ai clienti:', error);
+      return { ok: 0, fail: clientIds.length };
     }
-    return { ok, fail };
+    setData(d => {
+      const workouts = { ...d.workouts };
+      rows.forEach(row => {
+        const mapped = mapSupabaseWorkout(row);
+        workouts[row.athlete_id] = [...(workouts[row.athlete_id] || []), mapped];
+      });
+      return { ...d, workouts };
+    });
+    return { ok: rows.length, fail: clientIds.length - rows.length };
   };
   const saveWorkout = async (clientId, w) => {
     const payload = {
@@ -949,12 +993,15 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     setData(d => ({ ...d, foods: d.foods.filter(f => f.id !== id) }));
   };
   const setTargets = async (clientId, targets) => {
-    setData(d => ({ ...d, nutritionTargets: { ...d.nutritionTargets, [clientId]: targets } }));
+    // Scrive prima su Supabase e aggiorna lo stato locale solo a scrittura confermata: un
+    // aggiornamento ottimistico senza rollback lascerebbe l'interfaccia a mostrare obiettivi mai
+    // realmente salvati in caso di errore (stesso principio già applicato in saveClientProfile).
     const { error } = await supabase.from('nutrition_targets').upsert({
       athlete_id: clientId, kcal: targets.kcal || null, protein: targets.p || null,
       carbs: targets.c || null, fats: targets.f || null, updated_at: new Date().toISOString(),
     });
-    if (error) { console.error('Errore salvataggio obiettivi:', error); alert('Salvataggio obiettivi non riuscito, riprova.'); }
+    if (error) { console.error('Errore salvataggio obiettivi:', error); alert('Salvataggio obiettivi non riuscito, riprova.'); return; }
+    setData(d => ({ ...d, nutritionTargets: { ...d.nutritionTargets, [clientId]: targets } }));
   };
 
   // Conferma esplicita dell'obiettivo per l'assistente Coach AI: sblocca i consigli numerici
@@ -962,17 +1009,18 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
   // non quando il campo `fase` è rimasto al suo default silenzioso mai toccato.
   const setGoalConfirmed = async (clientId, fase, activityLevel) => {
     const confirmedAt = new Date().toISOString();
-    setData(d => ({
-      ...d,
-      clients: d.clients.map(c => c.id === clientId ? { ...c, fase, activityLevel, aiGoalConfirmedAt: confirmedAt } : c),
-    }));
     const { data: rows, error } = await supabase.from('profiles').update({
       fase, activity_level: activityLevel || null, ai_goal_confirmed_at: confirmedAt,
     }).eq('id', clientId).select('id');
     // Un UPDATE bloccato da RLS non genera un errore JS: PostgREST risponde comunque con successo
     // ma zero righe modificate. Senza controllare `rows.length` il salvataggio sembrerebbe riuscito
-    // anche quando in realtà non ha scritto nulla.
-    if (error || !rows || rows.length === 0) { console.error('Errore conferma obiettivo:', error); alert('Salvataggio non riuscito, riprova.'); }
+    // anche quando in realtà non ha scritto nulla — per questo lo stato locale si aggiorna solo
+    // dopo aver confermato la scrittura, mai in modo ottimistico prima di saperlo.
+    if (error || !rows || rows.length === 0) { console.error('Errore conferma obiettivo:', error); alert('Salvataggio non riuscito, riprova.'); return; }
+    setData(d => ({
+      ...d,
+      clients: d.clients.map(c => c.id === clientId ? { ...c, fase, activityLevel, aiGoalConfirmedAt: confirmedAt } : c),
+    }));
   };
 
   // ---- Exercise library mutators ----
@@ -1011,11 +1059,15 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
   };
 
   // ---- Messages mutators ----
+  // Restituisce true/false: ChatView.send() deve saperlo per decidere se svuotare il campo di
+  // testo, altrimenti un invio fallito farebbe sparire il messaggio digitato senza che l'atleta/
+  // coach possa più recuperarlo per riprovare.
   const sendMessage = async (clientId, text, from = 'coach') => {
     const { error } = await supabase.from('messages').insert({
       athlete_id: clientId, from_role: from, text, read: from === 'coach',
     });
-    if (error) { console.error('Errore invio messaggio:', error); alert('Invio messaggio non riuscito, riprova.'); }
+    if (error) { console.error('Errore invio messaggio:', error); alert('Invio messaggio non riuscito, riprova.'); return false; }
+    return true;
   };
   const markMessagesRead = async (clientId) => {
     setData(d => ({
@@ -1329,13 +1381,6 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
 
   // Clients with check-in enabled but no check-in this week
   const missingCheckIns = useMemo(() => {
-    const weekKey = (d) => {
-      const date = new Date(d);
-      const day = (date.getUTCDay() + 6) % 7;
-      const monday = new Date(date);
-      monday.setUTCDate(date.getUTCDate() - day);
-      return monday.toISOString().slice(0, 10);
-    };
     const thisWeek = weekKey(new Date());
     return clients.filter(c => {
       if (!c.checkInEnabled) return false;
@@ -1943,13 +1988,29 @@ function ClientView({ client, measurements, workouts, sessions, nutritionTargets
 }
 
 // ---------- OVERVIEW TAB ----------
+const CIRC_DEFS = [
+  { label: 'Petto', key: 'chest', good: 'up' },
+  { label: 'Vita', key: 'waist', good: 'down' },
+  { label: 'Fianchi', key: 'hips', good: 'down' },
+  { label: 'Addome', key: 'abdomen', good: 'down' },
+  { label: 'Braccio dx', key: 'bicepR', good: 'up' },
+  { label: 'Braccio sx', key: 'bicepL', good: 'up' },
+  { label: 'Coscia dx', key: 'thighR', good: 'up' },
+  { label: 'Coscia sx', key: 'thighL', good: 'up' },
+];
+
 function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
   // ---- Dati andamento carichi dalle sessioni ----
-  const allSessions = Object.values(sessions || {}).flat()
-    .sort((a, b) => new Date(a.date) - new Date(b.date));
-  const exerciseNames = [...new Set(
+  // Tutti i valori derivati qui sotto erano ricalcolati ad ogni render (anche per un setData non
+  // correlato altrove nell'app, dato che questo componente non è memo-izzato): con useMemo si
+  // ricalcolano solo quando i dati da cui dipendono cambiano davvero.
+  const allSessions = useMemo(() =>
+    Object.values(sessions || {}).flat().sort((a, b) => new Date(a.date) - new Date(b.date)),
+    [sessions]
+  );
+  const exerciseNames = useMemo(() => [...new Set(
     allSessions.flatMap(s => (s.exerciseLogs || []).map(e => e.name)).filter(Boolean)
-  )];
+  )], [allSessions]);
   const [selectedEx, setSelectedEx] = useState(exerciseNames[0] || null);
   // Se il tab resta montato mentre arrivano nuove sessioni (sync realtime) e nessun esercizio era
   // ancora selezionato (cliente senza sessioni all'apertura), seleziona il primo appena disponibile
@@ -1957,7 +2018,7 @@ function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
   useEffect(() => {
     if (!selectedEx && exerciseNames.length > 0) setSelectedEx(exerciseNames[0]);
   }, [exerciseNames.join('|')]);
-  const loadChartData = exerciseNames.length > 0 ? allSessions.map(s => {
+  const loadChartData = useMemo(() => exerciseNames.length > 0 ? allSessions.map(s => {
     const ex = (s.exerciseLogs || []).find(e => e.name === selectedEx);
     let maxW = 0, vol = 0;
     if (ex) {
@@ -1973,34 +2034,26 @@ function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
       maxWeight: maxW,
       volume: vol,
     };
-  }).filter(p => p.maxWeight > 0 || p.volume > 0) : [];
+  }).filter(p => p.maxWeight > 0 || p.volume > 0) : [], [allSessions, exerciseNames, selectedEx]);
   const loadFirst = loadChartData[0]?.maxWeight || 0;
   const loadLast = loadChartData[loadChartData.length - 1]?.maxWeight || 0;
   const loadDelta = loadLast - loadFirst;
   const loadPct = loadFirst > 0 ? Math.round((loadDelta / loadFirst) * 100) : null;
- const chartData = measurements
-  .map(m => ({
-    date: new Date(m.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
-    peso: m.body?.weight,
-    grasso: m.body?.bodyFat,
-    vita: m.circ?.waist,
-    fianchi: m.circ?.hips,
-    braccio: m.circ?.bicepR,
-  }))
-  .filter(p => p.peso != null || p.grasso != null || p.vita != null || p.fianchi != null || p.braccio != null);
+  const chartData = useMemo(() => measurements
+    .map(m => ({
+      date: new Date(m.date).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
+      peso: m.body?.weight,
+      grasso: m.body?.bodyFat,
+      vita: m.circ?.waist,
+      fianchi: m.circ?.hips,
+      braccio: m.circ?.bicepR,
+    }))
+    .filter(p => p.peso != null || p.grasso != null || p.vita != null || p.fianchi != null || p.braccio != null),
+    [measurements]
+  );
   const prev = measurements.length > 1 ? measurements[measurements.length - 2] : null;
   const fatNow = latest?.body?.bodyFat;
-  const circDefs = [
-    { label: 'Petto', key: 'chest', good: 'up' },
-    { label: 'Vita', key: 'waist', good: 'down' },
-    { label: 'Fianchi', key: 'hips', good: 'down' },
-    { label: 'Addome', key: 'abdomen', good: 'down' },
-    { label: 'Braccio dx', key: 'bicepR', good: 'up' },
-    { label: 'Braccio sx', key: 'bicepL', good: 'up' },
-    { label: 'Coscia dx', key: 'thighR', good: 'up' },
-    { label: 'Coscia sx', key: 'thighL', good: 'up' },
-  ];
-  const circRows = latest?.circ ? circDefs
+  const circRows = useMemo(() => latest?.circ ? CIRC_DEFS
     .filter(d => latest.circ[d.key] != null && latest.circ[d.key] !== '')
     .map(d => {
       const cur = Number(latest.circ[d.key]);
@@ -2009,17 +2062,10 @@ function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
         diff = Math.round((cur - Number(prev.circ[d.key])) * 10) / 10;
       }
       return { label: d.label, value: cur, diff, good: d.good };
-    }) : [];
+    }) : [], [latest, prev]);
   const fatDash = fatNow != null ? (Number(fatNow) / 100) * 477.5 : 0;
 
-  const volumeAlert = (() => {
-    const weekKey = (d) => {
-      const date = new Date(d);
-      const day = (date.getUTCDay() + 6) % 7;
-      const monday = new Date(date);
-      monday.setUTCDate(date.getUTCDate() - day);
-      return monday.toISOString().slice(0, 10);
-    };
+  const volumeAlert = useMemo(() => {
     const perWeek = {};
     allSessions.forEach(s => {
       if (!s.date || isNaN(new Date(s.date).getTime())) return;
@@ -2034,10 +2080,10 @@ function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
       const calo = Math.round(((last3[0] - last3[2]) / last3[0]) * 100);
       if (calo >= 10) return calo;
     }
-   return null;
-  })();
+    return null;
+  }, [allSessions]);
 
-  const plateauAlert = (() => {
+  const plateauAlert = useMemo(() => {
     if (!fase || fase === 'mantenimento' || measurements.length < 2) return null;
     const sorted = [...measurements].sort((a, b) => new Date(a.date || a.created_at) - new Date(b.date || b.created_at));
     const ultimoRow = sorted[sorted.length - 1];
@@ -2055,7 +2101,7 @@ function OverviewTab({ latest, measurements, workouts, sessions, fase }) {
     if (fase === 'cut' && diff > 0.5) problema = `In fase Cut ma il peso è salito di ${diff.toFixed(1)}kg. Da rivedere insieme.`;
     if (fase === 'bulk' && diff < -0.5) problema = `In fase Bulk ma il peso è sceso di ${Math.abs(diff).toFixed(1)}kg. Da rivedere insieme.`;
     return problema;
-  })();
+  }, [fase, measurements]);
 
   return (
     <div className="space-y-4">
@@ -3886,6 +3932,18 @@ function diffDaysStr(a, b) {
   return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000);
 }
 
+// Chiave della settimana (lunedì di quella settimana, in ISO date) a cui appartiene una data:
+// usata sia per raggruppare il volume di allenamento settimanale sia per capire se un check-in
+// risulta già fatto questa settimana. Un'unica implementazione condivisa invece di due copie
+// identiche, per non rischiare che diventino silenziosamente diverse in futuro.
+function weekKey(d) {
+  const date = new Date(d);
+  const day = (date.getUTCDay() + 6) % 7;
+  const monday = new Date(date);
+  monday.setUTCDate(date.getUTCDate() - day);
+  return monday.toISOString().slice(0, 10);
+}
+
 function fmtEntryTime(iso) {
   try { return new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
 }
@@ -4014,7 +4072,7 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
       {targetsEditor && (
         <TargetsEditor
           current={t}
-          onSave={(newT) => { onSetTargets(newT); setTargetsEditor(false); }}
+          onSave={async (newT) => { await onSetTargets(newT); setTargetsEditor(false); }}
           onCancel={() => setTargetsEditor(false)}
         />
       )}
@@ -4346,10 +4404,17 @@ function TargetsEditor({ current, onSave, onCancel }) {
     c: current.c || '',
     f: current.f || '',
   });
+  const [saving, setSaving] = useState(false);
   const set = (k, v) => setT(s => ({ ...s, [k]: v === '' ? '' : Math.max(0, parseFloat(v) || 0) }));
-  const submit = () => {
+  const submit = async () => {
+    if (saving) return;
     if (!t.kcal || t.kcal <= 0) return alert('Inserisci un obiettivo calorico maggiore di zero');
-    onSave(t);
+    setSaving(true);
+    try {
+      await onSave(t);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -4366,7 +4431,7 @@ function TargetsEditor({ current, onSave, onCancel }) {
         </div>
         <div className="flex gap-2 mt-5">
           <button onClick={onCancel} className="flex-1 py-2.5 rounded-lg border border-zinc-700 text-sm">Annulla</button>
-          <button onClick={submit} className="flex-1 py-2.5 rounded-lg bg-red-500 text-white font-bold text-sm">Salva</button>
+          <button onClick={submit} disabled={saving} className="flex-1 py-2.5 rounded-lg bg-red-500 text-white font-bold text-sm disabled:opacity-50">{saving ? 'Salvataggio...' : 'Salva'}</button>
         </div>
       </div>
     </div>
@@ -4447,9 +4512,9 @@ function FoodLibrary({ foods, onAdd, onUpdate, onDelete, onBack }) {
       {editing && (
         <FoodForm
           food={editing === 'new' ? null : editing}
-          onSave={(food) => {
-            if (editing === 'new') onAdd(food);
-            else onUpdate(editing.id, food);
+          onSave={async (food) => {
+            if (editing === 'new') await onAdd(food);
+            else await onUpdate(editing.id, food);
             setEditing(null);
           }}
           onCancel={() => setEditing(null)}
@@ -4462,15 +4527,22 @@ function FoodLibrary({ foods, onAdd, onUpdate, onDelete, onBack }) {
 // ---------- FOOD FORM ----------
 function FoodForm({ food, onSave, onCancel }) {
   const [f, setF] = useState(food || { name: '', brand: '', cat: 'food', kcal: '', p: '', c: '', f: '', serv: 100, unit: 'g' });
+  const [saving, setSaving] = useState(false);
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
   const setNum = (k, v) => setF(s => ({ ...s, [k]: v === '' ? '' : Math.max(0, parseFloat(v) || 0) }));
 
-  const submit = () => {
+  const submit = async () => {
+    if (saving) return;
     if (!f.name.trim()) return alert('Nome obbligatorio');
     if (f.kcal === '' || f.serv === '') return alert('Calorie e porzione obbligatorie');
     if (f.kcal <= 0) return alert('Le calorie devono essere maggiori di zero');
     if (f.serv <= 0) return alert('La porzione deve essere maggiore di zero');
-    onSave(f);
+    setSaving(true);
+    try {
+      await onSave(f);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -4521,7 +4593,7 @@ function FoodForm({ food, onSave, onCancel }) {
           </div>
           <div className="flex gap-2 pt-2">
             <button onClick={onCancel} className="flex-1 py-3 rounded-xl border border-zinc-700 font-semibold">Annulla</button>
-            <button onClick={submit} className="flex-1 py-3 rounded-xl bg-red-500 text-white font-bold">Salva</button>
+            <button onClick={submit} disabled={saving} className="flex-1 py-3 rounded-xl bg-red-500 text-white font-bold disabled:opacity-50">{saving ? 'Salvataggio...' : 'Salva'}</button>
           </div>
         </div>
       </div>
@@ -4734,9 +4806,9 @@ function ExerciseLibrary({ exercises, onAdd, onUpdate, onDelete, onBack }) {
       {editing && (
         <ExerciseForm
           exercise={editing === 'new' ? null : editing}
-          onSave={(ex) => {
-            if (editing === 'new') onAdd(ex);
-            else onUpdate(editing.id, ex);
+          onSave={async (ex) => {
+            if (editing === 'new') await onAdd(ex);
+            else await onUpdate(editing.id, ex);
             setEditing(null);
           }}
           onCancel={() => setEditing(null)}
@@ -4749,11 +4821,18 @@ function ExerciseLibrary({ exercises, onAdd, onUpdate, onDelete, onBack }) {
 // ---------- EXERCISE FORM ----------
 function ExerciseForm({ exercise, onSave, onCancel }) {
   const [e, setE] = useState(exercise || { name: '', muscle: 'petto', equipment: '', videoUrl: '', technique: '' });
+  const [saving, setSaving] = useState(false);
   const set = (k, v) => setE(s => ({ ...s, [k]: v }));
 
-  const submit = () => {
+  const submit = async () => {
+    if (saving) return;
     if (!e.name.trim()) return alert('Nome obbligatorio');
-    onSave(e);
+    setSaving(true);
+    try {
+      await onSave(e);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -4782,7 +4861,7 @@ function ExerciseForm({ exercise, onSave, onCancel }) {
           <Field label="Note tecniche" value={e.technique} onChange={v => set('technique', v)} textarea placeholder="Setup, esecuzione, errori comuni..." />
           <div className="flex gap-2 pt-2">
             <button onClick={onCancel} className="flex-1 py-3 rounded-xl border border-zinc-700 font-semibold">Annulla</button>
-            <button onClick={submit} className="flex-1 py-3 rounded-xl bg-red-500 text-white font-bold">Salva</button>
+            <button onClick={submit} disabled={saving} className="flex-1 py-3 rounded-xl bg-red-500 text-white font-bold disabled:opacity-50">{saving ? 'Salvataggio...' : 'Salva'}</button>
           </div>
         </div>
       </div>
@@ -4862,6 +4941,8 @@ function MessagesInbox({ clients, messages, onBack, onOpenChat }) {
 // ---------- CHAT VIEW ----------
 function ChatView({ client, messages, onBack, onSend, onMarkRead }) {
   const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const bottomRef = useRef(null);
   // Richiamato anche quando arrivano nuovi messaggi (non solo al mount): senza [messages.length],
   // un messaggio dell'atleta ricevuto mentre la chat è già aperta restava "read: false" sul server,
@@ -4872,10 +4953,17 @@ function ChatView({ client, messages, onBack, onSend, onMarkRead }) {
   useEffect(() => { if (hasUnread) onMarkRead(); }, [hasUnread]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
 
-  const send = () => {
-    if (!draft.trim()) return;
-    onSend(draft.trim());
-    setDraft('');
+  const send = async () => {
+    if (!draft.trim() || sendingRef.current) return;
+    sendingRef.current = true; setSending(true);
+    try {
+      // Il testo resta nel campo se l'invio fallisce: onSend restituisce false in quel caso,
+      // così l'utente può semplicemente ritentare invece di dover riscrivere tutto da capo.
+      const ok = await onSend(draft.trim());
+      if (ok) setDraft('');
+    } finally {
+      sendingRef.current = false; setSending(false);
+    }
   };
 
   return (
@@ -4926,7 +5014,7 @@ function ChatView({ client, messages, onBack, onSend, onMarkRead }) {
           />
           <button
             onClick={send}
-            disabled={!draft.trim()}
+            disabled={!draft.trim() || sending}
             className="w-10 h-10 rounded-full bg-red-500 text-white flex items-center justify-center disabled:opacity-40 shrink-0"
           >
             <Send className="w-4 h-4" />
