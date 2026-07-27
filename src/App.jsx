@@ -392,6 +392,73 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [templates, setTemplates] = useState([]);
 
+  // Riepilogo per TUTTI i clienti quando si visita Home: senza questo, i badge (misure, scheda
+  // attiva, allenato oggi, inattivo) risultavano corretti solo per i clienti già aperti in questa
+  // sessione (measurements/workouts/sessions venivano popolati solo dall'effetto sul dettaglio
+  // cliente sotto), mostrando 0/vuoto — e quindi "senza scheda"/"inattivo" — per chiunque altro,
+  // anche con dati reali sul server. Un'unica query per tabella invece di una per cliente.
+  useEffect(() => {
+    if (view.name !== 'home' || !coachId || !clientsReady) return;
+    let cancelled = false;
+    const loadHomeSummary = async () => {
+      const [
+        { data: mrows, error: mErr },
+        { data: wrows, error: wErr },
+        { data: srows, error: sErr },
+      ] = await Promise.all([
+        // Solo le colonne che servono ai badge della Home, mai photo_front/side/back: sono
+        // data-URL in base64 (potenzialmente pesanti) che la Home non mostra mai, solo il
+        // dettaglio cliente le usa (e le ricarica per intero quando quella scheda viene aperta).
+        supabase.from('measurements').select('id, athlete_id, date, type, notes, weight, height, bmi, fat_mass, lean_mass, muscle_mass, water, visceral, bmr, neck, shoulders, chest, waist, hips, abdomen, right_arm, left_arm, right_forearm, left_forearm, right_thigh, left_thigh, right_calf, left_calf').eq('coach_id', coachId).order('date', { ascending: true }),
+        // Stesso principio per "exercises" (jsonb con l'intera scheda): non serve per i badge.
+        supabase.from('workouts').select('id, athlete_id, name, description, validity_days, frequency, created_at, expires_at, updated_at').eq('coach_id', coachId).order('created_at', { ascending: false }),
+        // workout_sessions non ha una colonna coach_id: la RLS (is_my_athlete) limita già il
+        // risultato ai soli atleti di questo coach, nessun filtro esplicito necessario oltre RLS.
+        // "exercises_data" (log completo di serie/ripetizioni) omesso per lo stesso motivo sopra.
+        supabase.from('workout_sessions').select('id, athlete_id, workout_id, date, duration_minutes').order('date', { ascending: true }),
+      ]);
+      if (cancelled) return;
+      if (mErr) console.error('Errore caricamento misure (riepilogo Home):', mErr);
+      if (wErr) console.error('Errore caricamento schede (riepilogo Home):', wErr);
+      if (sErr) console.error('Errore caricamento sessioni (riepilogo Home):', sErr);
+      setData(d => {
+        const next = { ...d };
+        // Ogni mappa viene ricostruita da zero per TUTTI i clienti noti (non solo quelli con
+        // righe nella risposta): un semplice merge lascerebbe per sempre i dati vecchi di un
+        // cliente le cui righe sono state eliminate altrove (es. dal dispositivo dell'atleta)
+        // senza mai azzerarli, mostrando ancora badge basati su dati non più esistenti.
+        const clientIds = (d.clients || []).map(c => c.id);
+        if (mrows) {
+          const byClient = {};
+          mrows.forEach(r => { (byClient[r.athlete_id] ||= []).push(mapSupabaseMeasurement(r)); });
+          next.measurements = { ...d.measurements };
+          clientIds.forEach(id => { next.measurements[id] = byClient[id] || []; });
+        }
+        if (wrows) {
+          const byClient = {};
+          wrows.forEach(r => { (byClient[r.athlete_id] ||= []).push(mapSupabaseWorkout(r)); });
+          next.workouts = { ...d.workouts };
+          clientIds.forEach(id => { next.workouts[id] = byClient[id] || []; });
+        }
+        if (srows) {
+          const byClient = {};
+          srows.forEach(s => {
+            const wid = s.workout_id;
+            byClient[s.athlete_id] = byClient[s.athlete_id] || {};
+            (byClient[s.athlete_id][wid] ||= []).push({
+              id: s.id, date: s.date, durationSec: (s.duration_minutes || 0) * 60, exerciseLogs: [],
+            });
+          });
+          next.sessions = { ...d.sessions };
+          clientIds.forEach(id => { next.sessions[id] = byClient[id] || {}; });
+        }
+        return next;
+      });
+    };
+    loadHomeSummary();
+    return () => { cancelled = true; };
+  }, [view.name, coachId, clientsReady]);
+
   const loadTemplates = async () => {
     if (!coachId) return;
     const { data: rows, error } = await supabase.from('workout_templates').select('*').eq('coach_id', coachId).order('created_at', { ascending: false });
