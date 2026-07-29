@@ -603,6 +603,43 @@ const EXTRA_NUTRIENT_FIELDS = [
 // nel calcolo preview sia nel salvataggio nel diario.
 const NUTRIENT_KEYS = ['kj', 'sugars', 'sat', 'fiber', 'salt', ...EXTRA_NUTRIENT_FIELDS.map(([k]) => k)];
 
+// Riconosce un multipack tipo "6 x 25 g" / "10x30 g" / "4 X 125g": restituisce il peso del
+// singolo pezzo SOLO quando il formato è inequivocabile, mai una stima quando non lo è. Questo
+// è esattamente il caso del bug segnalato: senza distinguere un multipack da un prodotto singolo,
+// l'app assumeva sempre "100g" come porzione, anche quando il barcode era quello di una confezione
+// da più pezzi (es. una scatola di 6 barrette da 25g ciascuna).
+export function parseMultipackPieceGrams(quantity) {
+  if (!quantity) return null;
+  const m = String(quantity).match(/(\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(g|ml)\b/i);
+  if (!m) return null;
+  const pieceGrams = parseFloat(m[2].replace(',', '.'));
+  return Number.isFinite(pieceGrams) && pieceGrams > 0 ? pieceGrams : null;
+}
+
+// Riconosce una porzione singola dichiarata in etichetta da Open Food Facts (serving_size), es.
+// "25 g", "25 g (1 biscotto)", "30 ml". Un solo numero esplicito in grammi/millilitri, mai un
+// intervallo o un formato ambiguo (che resterebbe null, non una stima inventata).
+export function parseServingGrams(servingSize) {
+  if (!servingSize) return null;
+  const m = String(servingSize).match(/(\d+(?:[.,]\d+)?)\s*(g|ml)\b/i);
+  if (!m) return null;
+  const grams = parseFloat(m[1].replace(',', '.'));
+  return Number.isFinite(grams) && grams > 0 ? grams : null;
+}
+
+// Punto unico che decide il peso del "pezzo/porzione" di un prodotto scansionato, usato sia per
+// i risultati freschi da Open Food Facts sia per le righe già in cache (tabella "products"): il
+// multipack ha priorità perché è il dato più oggettivo (nessuna ambiguità in "6x25g"), la
+// porzione dichiarata da OFF è il secondo segnale più affidabile. Se nessuno dei due è
+// determinabile, unitGrams resta undefined: mai un peso a singolo pezzo inventato.
+export function resolvePieceInfo(quantity, servingSize) {
+  const fromMultipack = parseMultipackPieceGrams(quantity);
+  if (fromMultipack) return { unit: 'pezzo', unitGrams: fromMultipack };
+  const fromServing = parseServingGrams(servingSize);
+  if (fromServing) return { unit: 'porzione', unitGrams: fromServing };
+  return { unit: undefined, unitGrams: undefined };
+}
+
 // Mappa un prodotto Open Food Facts nell'oggetto interno usato ovunque nell'app. I nutrienti
 // assenti restano undefined (mai fabbricati a 0): OFF riporta vitamine/minerali solo quando il
 // produttore li ha davvero dichiarati in etichetta.
@@ -612,11 +649,14 @@ function mapOFFProduct(pr) {
   const name = (pr.product_name_it || pr.product_name || '').trim();
   const kcal = convOrUndef(n['energy-kcal_100g'] ?? n['energy-kcal'] ?? (n['energy_100g'] != null ? n['energy_100g'] / 4.184 : undefined), 1, 0);
   if (!name || kcal == null) return null;
+  const { unit, unitGrams } = resolvePieceInfo(pr.quantity, pr.serving_size);
   return {
     n: name,
     brand: pr.brands ? pr.brands.split(',')[0].trim() : undefined,
     code: pr.code,
     quantity: pr.quantity,
+    servingSize: pr.serving_size || undefined,
+    unit, unitGrams,
     kcal,
     kj: convOrUndef(n['energy-kj_100g'], 1, 0),
     p: convOrUndef(n.proteins_100g, 1, 1) ?? 0,
@@ -660,10 +700,17 @@ function mapCatalogRow(row) {
   // silenziosa — meglio scartare la riga (dato di cache corrotto/legacy) che mostrarla sbagliata.
   const kcal = Number(row.kcal);
   if (!row.name || !Number.isFinite(kcal)) return null;
+  // Stesso motivo di mapOFFProduct: senza questo, un prodotto già in cache (la stragrande
+  // maggioranza delle scansioni dopo la prima volta che qualcuno lo cerca) perderebbe di nuovo
+  // l'informazione di porzione/multipack, ripresentando il bug segnalato ad ogni riscansione.
+  const { unit, unitGrams } = resolvePieceInfo(row.quantity, row.serving_size);
   return {
     n: row.name,
     brand: row.brand || undefined,
     code: row.barcode,
+    quantity: row.quantity || undefined,
+    servingSize: row.serving_size || undefined,
+    unit, unitGrams,
     kcal,
     p: Number(row.protein) || 0,
     c: Number(row.carbs) || 0,
@@ -698,6 +745,8 @@ async function cacheOffProduct(mapped) {
       allergens: mapped.allergens || null,
       nutriscore_grade: mapped.nutriscore || null,
       nova_group: mapped.novaGroup || null,
+      quantity: mapped.quantity || null,
+      serving_size: mapped.servingSize || null,
       kcal: mapped.kcal, protein: mapped.p, carbs: mapped.c, fat: mapped.f,
       sugars: mapped.sugars ?? null, saturated_fat: mapped.sat ?? null, fiber: mapped.fiber ?? null, salt: mapped.salt ?? null,
       source: 'off',
@@ -1586,42 +1635,66 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
     return [firstPlural, ...rest].join(' ');
   };
 
+  // Senza food.unitGrams, "100" resta l'unica base sensata (i valori sono per 100g per
+  // definizione OFF): con food.unitGrams disponibile (pezzo di un multipack o porzione
+  // dichiarata), è quello — non 100g — il quantitativo realmente scansionato dall'utente.
+  // Senza food.unitGrams (pezzo di un multipack o porzione dichiarata da OFF), non c'è alcuna
+  // base sicura su cui indovinare la quantità scansionata: lasciare il campo vuoto (come già fa
+  // selectFood nello stesso caso) impedisce di salvare finché l'utente non la indica lui stesso,
+  // invece di precompilare "100" e lasciare che un tap distratto su "Aggiungi" salvi un valore
+  // mai confermato dall'utente.
   const handleScanResult = (food) => {
     setSelected(food);
-    setGrams('100');
+    setUnitQty('1');
+    setGrams(food.unit && food.unitGrams ? String(food.unitGrams) : '');
     setQuery(food.n);
     setShowCustom(false);
     setShowScanner(false);
   };
 
   const handleContinuousAdd = (food) => {
-    setScanQueue(q => [...q, { key: foodKey(food) + '-' + Date.now() + '-' + Math.random().toString(36).slice(2), food, grams: '100' }]);
+    const defaultGrams = food.unit && food.unitGrams ? String(food.unitGrams) : '';
+    setScanQueue(q => [...q, { key: foodKey(food) + '-' + Date.now() + '-' + Math.random().toString(36).slice(2), food, grams: defaultGrams }]);
   };
   const updateScanQueueGrams = (key, val) => setScanQueue(q => q.map(item => item.key === key ? { ...item, grams: val } : item));
   const removeScanQueueItem = (key) => setScanQueue(q => q.filter(item => item.key !== key));
 
   const addAllScanQueue = async () => {
     if (saving) return;
-    const rows = scanQueue.map(({ food, grams: g }) => {
-      const gv = parseFloat(g) || 100;
+    // Una quantità vuota o non valida non va mai sostituita con un "100" indovinato: gli elementi
+    // così restano in coda (mai salvati con un dato inventato) e l'utente viene avvisato di
+    // quali, per poterli correggere a mano prima di riprovare. Tracciati per key (non per nome)
+    // perché lo stesso prodotto può comparire più volte in coda con quantità diverse.
+    const skippedKeys = [];
+    const skippedNames = [];
+    const rows = [];
+    scanQueue.forEach(({ key, food, grams: g }) => {
+      const gv = parseFloat(g);
+      if (!gv || gv <= 0) { skippedKeys.push(key); skippedNames.push(food.n); return; }
       const r = gv / 100;
       const scaled = { kcal: Math.round(food.kcal * r), p: Math.round(food.p * r * 10) / 10, c: Math.round(food.c * r * 10) / 10, f: Math.round(food.f * r * 10) / 10 };
       NUTRIENT_KEYS.forEach(k => {
         const v = food[k];
         scaled[k] = (v === undefined || v === null) ? undefined : Math.round(v * r * 100) / 100;
       });
-      return {
+      rows.push({
         user_id: userId, log_date: date, food_name: food.n + ` (${gv}g)`, grams: gv,
         kcal: scaled.kcal, protein: scaled.p, carbs: scaled.c, fat: scaled.f,
         sugars: scaled.sugars ?? null, saturated_fat: scaled.sat ?? null, fiber: scaled.fiber ?? null, salt: scaled.salt ?? null,
-      };
+      });
     });
-    if (!rows.length) return;
+    if (!rows.length) {
+      if (skippedNames.length) alert(`Indica la quantità per: ${skippedNames.join(', ')} prima di aggiungerli.`);
+      return;
+    }
     setSaving(true);
     try {
       const { error } = await supabase.from('food_log').insert(rows);
-      if (error) { console.error('Errore aggiunta prodotti scansionati:', error); alert('Errore durante il salvataggio, riprova.'); }
-      else setScanQueue([]);
+      if (error) { console.error('Errore aggiunta prodotti scansionati:', error); alert('Errore durante il salvataggio, riprova.'); return; }
+      // Solo gli elementi effettivamente salvati vengono tolti dalla coda: quelli senza una
+      // quantità valida restano lì, pronti per essere corretti invece di andare persi.
+      setScanQueue(q => q.filter(item => skippedKeys.includes(item.key)));
+      if (skippedNames.length) alert(`Aggiunti gli altri alimenti. Indica ancora la quantità per: ${skippedNames.join(', ')}.`);
       loadEntries(); loadHistory();
     } catch (e) {
       console.error('Errore aggiunta prodotti scansionati:', e);
@@ -1637,7 +1710,7 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
       await supabase.from('food_favorites').delete().eq('user_id', userId).eq('food_key', key);
       setFavorites(favs => favs.filter(f => f.favKey !== key));
     } else {
-      const snapshot = { n: food.n, cat: food.cat, brand: food.brand, code: food.code, kcal: food.kcal, p: food.p, c: food.c, sugars: food.sugars, f: food.f, sat: food.sat, fiber: food.fiber, salt: food.salt };
+      const snapshot = { n: food.n, cat: food.cat, brand: food.brand, code: food.code, kcal: food.kcal, p: food.p, c: food.c, sugars: food.sugars, f: food.f, sat: food.sat, fiber: food.fiber, salt: food.salt, online: food.online, quantity: food.quantity, servingSize: food.servingSize, unit: food.unit, unitGrams: food.unitGrams };
       const { error } = await supabase.from('food_favorites').insert({ user_id: userId, food_key: key, food_snapshot: snapshot });
       if (!error) setFavorites(favs => [{ ...snapshot, favKey: key }, ...favs]);
     }
@@ -1859,14 +1932,22 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
               <div style={{ marginBottom: '14px', background: '#18181b', border: '1px solid #3f3f46', borderRadius: '12px', padding: '14px' }}>
                 <div style={{ fontSize: '12px', fontWeight: 'bold', marginBottom: '10px' }}>📷 Prodotti scansionati ({scanQueue.length})</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px' }}>
-                  {scanQueue.map(item => (
-                    <div key={item.key} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ flex: 1, fontSize: '13px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.food.n}</span>
-                      <input type="number" value={item.grams} onChange={e => updateScanQueueGrams(item.key, e.target.value)} style={{ width: '60px', background: '#27272a', border: '1px solid #3f3f46', borderRadius: '6px', padding: '6px 8px', color: 'white', fontSize: '12px', outline: 'none' }} />
-                      <span style={{ fontSize: '11px', color: '#71717a' }}>g</span>
-                      <button onClick={() => removeScanQueueItem(item.key)} style={{ background: 'none', border: 'none', color: '#fca5a5', fontSize: '14px', cursor: 'pointer', padding: '2px 6px' }}>✕</button>
-                    </div>
-                  ))}
+                  {scanQueue.map(item => {
+                    const needsQty = !(parseFloat(item.grams) > 0);
+                    return (
+                      <div key={item.key}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ flex: 1, fontSize: '13px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.food.n}</span>
+                          <input type="number" value={item.grams} onChange={e => updateScanQueueGrams(item.key, e.target.value)} placeholder="g" style={{ width: '60px', background: '#27272a', border: needsQty ? '1px solid #fbbf24' : '1px solid #3f3f46', borderRadius: '6px', padding: '6px 8px', color: 'white', fontSize: '12px', outline: 'none' }} />
+                          <span style={{ fontSize: '11px', color: '#71717a' }}>g</span>
+                          <button onClick={() => removeScanQueueItem(item.key)} style={{ background: 'none', border: 'none', color: '#fca5a5', fontSize: '14px', cursor: 'pointer', padding: '2px 6px' }}>✕</button>
+                        </div>
+                        {needsQty && (
+                          <div style={{ fontSize: '10px', color: '#fbbf24', marginTop: '3px' }}>⚠ indica la quantità: non verrà salvato finché non la inserisci</div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
                 <button onClick={addAllScanQueue} disabled={saving} style={{ width: '100%', padding: '10px', background: '#ef4444', border: 'none', borderRadius: '8px', color: 'white', fontSize: '13px', fontWeight: 'bold', cursor: 'pointer', opacity: saving ? 0.4 : 1 }}>
                   Aggiungi tutti al diario ({scanQueue.length})
@@ -1945,9 +2026,16 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
                     <div style={{ fontSize: '11px', color: '#71717a', marginTop: '4px' }}>≈ {grams || 0} g ({selected.unitGrams} g a {selected.unit})</div>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', margin: '10px 0 12px' }}>
-                    <input type="number" value={grams} onChange={e => setGrams(e.target.value)} placeholder="Grammi" autoFocus style={{ ...inputStyle, flex: 1 }} />
-                    <span style={{ fontSize: '13px', color: '#a1a1aa' }}>g</span>
+                  <div style={{ margin: '10px 0 12px' }}>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <input type="number" value={grams} onChange={e => setGrams(e.target.value)} placeholder="Grammi" autoFocus style={{ ...inputStyle, flex: 1 }} />
+                      <span style={{ fontSize: '13px', color: '#a1a1aa' }}>g</span>
+                    </div>
+                    {selected.online && (
+                      <div style={{ fontSize: '11px', color: '#fbbf24', background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: '8px', padding: '8px 10px', marginTop: '6px', lineHeight: 1.4 }}>
+                        ⚠ Non è stato possibile determinare automaticamente la singola porzione di questo prodotto: i valori sono per 100g, controlla e correggi la quantità realmente consumata prima di salvare.
+                      </div>
+                    )}
                   </div>
                 )}
                 <NutritionTable food={selected} portion={preview} />

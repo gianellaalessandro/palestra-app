@@ -50,6 +50,8 @@ function mapOffToRow(pr: any, barcode: string) {
     allergens: mapAllergenTags(pr.allergens_tags),
     nutriscore_grade: /^[a-e]$/.test(pr.nutriscore_grade || '') ? String(pr.nutriscore_grade).toUpperCase() : null,
     nova_group: [1, 2, 3, 4].includes(Number(pr.nova_group)) ? Number(pr.nova_group) : null,
+    quantity: pr.quantity || null,
+    serving_size: pr.serving_size || null,
     kcal,
     protein: convOrUndef(n.proteins_100g, 1, 1) ?? 0,
     carbs: convOrUndef(n.carbohydrates_100g, 1, 1) ?? 0,
