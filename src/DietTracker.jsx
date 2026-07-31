@@ -1304,6 +1304,7 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
   const [catalogResults, setCatalogResults] = useState([]);
   const [targets, setTargets] = useState(null);
   const [coachFoods, setCoachFoods] = useState([]);
+  const [shopSettings, setShopSettings] = useState(null);
   const [activeCategory, setActiveCategory] = useState(null);
   const [favorites, setFavorites] = useState([]);
   const [history, setHistory] = useState([]);
@@ -1388,7 +1389,8 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
         const scale1 = (v) => v == null ? undefined : Math.round(Number(v) * factor * 10) / 10;
         return {
           id: row.id,
-          n: row.name + (row.brand ? ` (${row.brand})` : ''),
+          n: row.name,
+          brand: row.brand || undefined,
           cat: row.category || undefined,
           kcal: Math.round((Number(row.kcal) || 0) * factor),
           p: scale1(row.protein) ?? 0,
@@ -1402,6 +1404,18 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
         };
       }));
     });
+  }, [coachId]);
+
+  // Impostazioni "Vai allo Shop": link e codice sconto del coach, usati per gli alimenti con un
+  // brand affiliato (es. One More Nutrition) selezionati dal cliente. Un solo fetch per coach,
+  // non per alimento: lo stesso link/codice vale per tutti i prodotti dello stesso brand.
+  useEffect(() => {
+    if (!coachId) { setShopSettings(null); return; }
+    supabase.from('product_link_settings').select('link_template, discount_code').eq('coach_id', coachId).maybeSingle()
+      .then(({ data, error }) => {
+        if (error) { console.error('Errore caricamento impostazioni shop:', error); return; }
+        setShopSettings(data || null);
+      });
   }, [coachId]);
 
   useEffect(() => {
@@ -2026,6 +2040,19 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
                     {favoriteKeys.has(foodKey(selected)) ? '★' : '☆'}
                   </button>
                 </div>
+                {selected.brand === 'One More Nutrition' && shopSettings?.link_template && (
+                  <div style={{ marginTop: '10px', padding: '10px 12px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: '10px' }}>
+                    <a href={shopSettings.link_template} target="_blank" rel="noopener noreferrer"
+                      style={{ display: 'block', textAlign: 'center', padding: '9px', background: '#ef4444', borderRadius: '8px', color: 'white', fontSize: '13px', fontWeight: 'bold', textDecoration: 'none' }}>
+                      🛒 Vai allo Shop
+                    </a>
+                    {shopSettings.discount_code && (
+                      <div style={{ fontSize: '11px', color: '#a1a1aa', textAlign: 'center', marginTop: '8px' }}>
+                        Usa il codice sconto <b style={{ color: 'white' }}>{shopSettings.discount_code}</b> al checkout
+                      </div>
+                    )}
+                  </div>
+                )}
                 {selected.unit ? (
                   <div style={{ margin: '10px 0 12px' }}>
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
