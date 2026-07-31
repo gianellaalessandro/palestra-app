@@ -123,8 +123,37 @@ export function computeLoggedIntakeAverages(foodLogRows, days = 28) {
 // di generateRecommendations: ogni messaggio porta i numeri reali che l'hanno generato (basis).
 const WEEKLY_GOOD_DAYS = 5; // giorni loggati su 7 per considerare la settimana "tracciata bene"
 const WEEKLY_KCAL_MARGIN = 150; // kcal/giorno di scarto tollerato prima di segnalare surplus/deficit
-const WEEKLY_PROTEIN_MARGIN = 0.85; // sotto l'85% del target proteico: da correggere
-export function assessWeeklyDietReport({ avgKcal, avgProtein, daysLogged, targetKcal, targetProtein }) {
+
+// Scarto medio di proteine/carboidrati rispetto al target, con alimenti concreti (nome + grammi,
+// via suggestFoodsForNutrient più sotto) per colmarlo — non solo "ti mancano Xg", ma cosa mangiare
+// per arrivarci davvero. Usata sia dal report settimanale dell'atleta (assessWeeklyDietReport)
+// sia dalla vista "Dieta" del coach per qualsiasi periodo (7/30/90 giorni): a differenza di
+// generateMealSuggestions (gap della singola giornata in corso), qui il gap è una MEDIA
+// giornaliera su un periodo più lungo, quindi il messaggio parla sempre di "al giorno", mai di
+// "oggi". candidateFoods è opzionale: senza alimenti disponibili resta comunque il numero del gap,
+// mai un nome di alimento inventato.
+const MACRO_GAP_MARGIN = { p: 0.85, c: 0.85 }; // sotto l'85% del target medio: da correggere
+const MACRO_GAP_LABELS = { p: 'Proteine medie', c: 'Carboidrati medi' };
+export function assessMacroGaps({ avgProtein, avgCarbs, targetProtein, targetCarbs, candidateFoods }) {
+  const messages = [];
+  const check = (key, id, avgValue, targetValue) => {
+    if (targetValue == null || avgValue == null) return;
+    if (avgValue >= targetValue * MACRO_GAP_MARGIN[key]) return;
+    const gap = Math.round((targetValue - avgValue) * 10) / 10;
+    const foods = suggestFoodsForNutrient({ key, gramsNeeded: gap, candidateFoods });
+    const opzioni = foods.length ? ` Ad esempio, ogni giorno potresti aggiungere ${foods.map(f => `${f.grams}g di ${f.name}`).join(' oppure ')}.` : '';
+    messages.push({
+      id, severity: 'action',
+      message: `${MACRO_GAP_LABELS[key]} (${avgValue}g) sotto il target (${targetValue}g) di circa ${gap}g/giorno.${opzioni}`,
+      basis: { avgValue, targetValue, gap, foods },
+    });
+  };
+  check('p', 'proteine-basse', avgProtein, targetProtein);
+  check('c', 'carboidrati-bassi', avgCarbs, targetCarbs);
+  return messages;
+}
+
+export function assessWeeklyDietReport({ avgKcal, avgProtein, avgCarbs, daysLogged, targetKcal, targetProtein, targetCarbs, candidateFoods }) {
   const messages = [];
   if (!daysLogged) {
     messages.push({ id: 'nessun-dato', severity: 'info', message: 'Nessun pasto registrato questa settimana: non c\'è ancora nulla su cui basare un consiglio.' });
@@ -149,13 +178,7 @@ export function assessWeeklyDietReport({ avgKcal, avgProtein, daysLogged, target
       });
     }
   }
-  if (targetProtein != null && avgProtein != null && avgProtein < targetProtein * WEEKLY_PROTEIN_MARGIN) {
-    messages.push({
-      id: 'proteine-basse', severity: 'action',
-      message: `Proteine medie (${avgProtein}g) sotto il target (${targetProtein}g): aggiungi una fonte proteica nei prossimi pasti.`,
-      basis: { avgProtein, targetProtein },
-    });
-  }
+  messages.push(...assessMacroGaps({ avgProtein, avgCarbs, targetProtein, targetCarbs, candidateFoods }));
   if (messages.length === 0 && daysLogged >= WEEKLY_GOOD_DAYS) {
     messages.push({
       id: 'settimana-in-linea', severity: 'positive',

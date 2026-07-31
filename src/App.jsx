@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
  import { LineChart, Line, BarChart, Bar as RechartsBar, ComposedChart, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { supabase } from './supabase';
+import { assessMacroGaps, generateMealSuggestions } from './coachAdvisor.js';
 const WorkoutBuilderForm = lazy(() => import('./WorkoutBuilder.jsx'));
 const CoachAnalytics = lazy(() => import('./CoachAnalytics.jsx'));
 const CoachAdvisorTab = lazy(() => import('./CoachAdvisorTab.jsx'));
@@ -1257,6 +1258,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             workouts={data.workouts[currentClient.id] || []}
             sessions={data.sessions[currentClient.id] || {}}
             nutritionTargets={data.nutritionTargets[currentClient.id]}
+            foods={data.foods}
             checkIns={data.checkIns}
             onEdit={() => setView({ name: 'editClient', clientId: currentClient.id })}
             onDelete={async () => { if (confirm(`Eliminare ${currentClient.name}? L'operazione è permanente e cancellerà anche le sue misurazioni e schede.`)) { await deleteClient(currentClient.id); setView({ name: 'home' }); } }}
@@ -1966,7 +1968,7 @@ export function Field({ label, value, onChange, type = 'text', placeholder, text
 }
 
 // ---------- CLIENT VIEW (with tabs) ----------
-function ClientView({ client, measurements, workouts, sessions, nutritionTargets, checkIns, onEdit, onDelete, onNewMeasurement, onDeleteMeasurement, onEditMeasurement, onNewWorkout, onOpenWorkout, onEditWorkout, onDeleteWorkout, onSetTargets, onManageFoods, onSetGoalConfirmed }) {
+function ClientView({ client, measurements, workouts, sessions, nutritionTargets, checkIns, foods, onEdit, onDelete, onNewMeasurement, onDeleteMeasurement, onEditMeasurement, onNewWorkout, onOpenWorkout, onEditWorkout, onDeleteWorkout, onSetTargets, onManageFoods, onSetGoalConfirmed }) {
   const [tab, setTab] = useState('overview');
   const sortedMeas = useMemo(() => [...measurements].sort((a, b) => new Date(a.date) - new Date(b.date)), [measurements]);
   const latest = sortedMeas[sortedMeas.length - 1];
@@ -2034,6 +2036,8 @@ function ClientView({ client, measurements, workouts, sessions, nutritionTargets
         <NutritionTab
           clientId={client.id}
           targets={nutritionTargets}
+          foods={foods}
+          fase={client.fase}
           onSetTargets={onSetTargets}
           onManageFoods={onManageFoods}
         />
@@ -4015,6 +4019,10 @@ function fmtEntryTime(iso) {
   try { return new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
 }
 
+// Icona per macronutriente nei suggerimenti del Coach AI, stessa convenzione di DietTracker.jsx
+// (dove il cliente vede questi stessi suggerimenti nel suo diario di oggi).
+const NUTRIENT_ICONS = { p: '🥩', c: '🍚', f: '🥑' };
+
 const NUTRITION_PERIODS = [
   { id: 'day', label: 'Giorno' },
   { id: '7d', label: '7 giorni' },
@@ -4023,7 +4031,7 @@ const NUTRITION_PERIODS = [
   { id: 'custom', label: 'Personalizz.' },
 ];
 
-function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
+function NutritionTab({ clientId, targets, foods, fase, onSetTargets, onManageFoods }) {
   const [period, setPeriod] = useState('day');
   const [date, setDate] = useState(todayStr());
   const [customRange, setCustomRange] = useState(() => ({ start: addDaysStr(todayStr(), -13), end: todayStr() }));
@@ -4092,6 +4100,14 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
 
   const t = targets || {};
 
+  // Alimenti candidati per i suggerimenti del Coach AI (giorno singolo e report per periodo):
+  // la libreria del coach (foods, forma {name, p, c, f, kcal}) rimappata in {n, p, c, f, kcal}
+  // atteso da suggestFoodsForNutrient. Calcolato una sola volta qui, condiviso da DayView e
+  // PeriodReport invece di ricalcolarlo due volte con la stessa logica.
+  const candidateFoods = useMemo(() => (foods || []).map(f => ({
+    n: f.name, p: Number(f.p) || 0, c: Number(f.c) || 0, f: Number(f.f) || 0, kcal: Number(f.kcal) || 0, source: 'coach',
+  })), [foods]);
+
   return (
     <div className="space-y-4">
       {/* Period selector */}
@@ -4121,11 +4137,12 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
           date={date} shiftDate={shiftDate} totals={totals} t={t}
           dayEntries={dayEntries} loading={loading}
           setTargetsEditor={setTargetsEditor}
+          candidateFoods={candidateFoods} fase={fase}
         />
       )}
       {period !== 'day' && (
         <PeriodReport
-          rows={rows} targets={t} loading={loading}
+          rows={rows} targets={t} loading={loading} candidateFoods={candidateFoods}
           startDate={rangeStart} endDate={rangeEnd}
           prevStart={prevStart} prevEnd={prevEnd}
           title={NUTRITION_PERIODS.find(p => p.id === period)?.label || ''}
@@ -4148,8 +4165,19 @@ function NutritionTab({ clientId, targets, onSetTargets, onManageFoods }) {
 }
 
 // ---------- DAY VIEW (extracted from old NutritionTab) ----------
-function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEditor }) {
+function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEditor, candidateFoods, fase }) {
   const kcalPct = t.kcal ? Math.round((totals.kcal / t.kcal) * 100) : null;
+  // Stessi identici suggerimenti che il cliente vede nel suo diario ("🤖 Coach AI · Per oggi" in
+  // DietTracker.jsx), ricalcolati qui sugli stessi dati (totals/target) e mostrati anche al coach.
+  // Solo per la data odierna: i messaggi parlano di "prossimo pasto"/"oggi" e presuppongono una
+  // giornata ancora in corso, non avrebbero senso su un giorno passato già chiuso.
+  const isToday = date === todayStr();
+  const mealSuggestions = useMemo(
+    () => isToday ? generateMealSuggestions({
+      targets: { kcal: t.kcal, protein: t.p, carbs: t.c, fats: t.f }, consumed: totals, candidateFoods, fase,
+    }) : [],
+    [isToday, t.kcal, t.p, t.c, t.f, totals, candidateFoods, fase]
+  );
   return (
     <>
       {/* Date navigator */}
@@ -4195,6 +4223,28 @@ function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEd
         </div>
       </div>
 
+      {/* Coach AI: stessi identici consigli in tempo reale che vede il cliente nel suo diario */}
+      {mealSuggestions.length > 0 && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+          <div className="text-xs uppercase tracking-wider text-white font-bold mb-3">🤖 Coach AI · Oggi</div>
+          <div className="space-y-2">
+            {mealSuggestions.map(s => {
+              const style = s.severity === 'warning' ? 'text-amber-400 bg-amber-500/10 border-amber-500/25'
+                : s.severity === 'action' ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25'
+                : 'text-sky-400 bg-sky-500/10 border-sky-500/25';
+              const icon = NUTRIENT_ICONS[s.nutrient];
+              return (
+                <div key={s.id} className={`text-[13px] leading-snug border rounded-lg p-2.5 flex gap-2 items-start ${style}`}>
+                  {icon && <span className="text-base leading-none shrink-0">{icon}</span>}
+                  <span>{s.message}</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="text-[10px] text-zinc-600 mt-2">Gli stessi suggerimenti che vede il cliente nel suo diario di oggi.</div>
+        </div>
+      )}
+
       {/* Alimenti registrati dall'atleta */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden">
         <div className="px-4 py-2.5 border-b border-zinc-800 text-xs uppercase tracking-wider text-zinc-400 font-bold">
@@ -4236,7 +4286,7 @@ function DayView({ date, shiftDate, totals, t, dayEntries, loading, setTargetsEd
 }
 
 // ---------- PERIOD REPORT (7gg / 30gg / 3 mesi / personalizzato) ----------
-function PeriodReport({ rows, targets, startDate, endDate, prevStart, prevEnd, title, loading }) {
+function PeriodReport({ rows, targets, startDate, endDate, prevStart, prevEnd, title, loading, candidateFoods }) {
   const rangeDays = diffDaysStr(startDate, endDate) + 1;
   const useWeekdayLabels = rangeDays <= 7;
 
@@ -4273,6 +4323,18 @@ function PeriodReport({ rows, targets, startDate, endDate, prevStart, prevEnd, t
     c: daysWithData.reduce((a, d) => a + d.c, 0),
     f: daysWithData.reduce((a, d) => a + d.f, 0),
   };
+
+  // Media giornaliera con almeno un giorno di dati reali: con 0 giorni loggati avg.p/avg.c
+  // varrebbero 0 per definizione (avgOf), che segnalerebbe uno scarto enorme e fittizio rispetto
+  // al target — null qui evita quel falso positivo, esattamente come computeLoggedIntakeAverages
+  // fa per il report dell'atleta.
+  const macroGapMessages = useMemo(() => assessMacroGaps({
+    avgProtein: daysWithData.length > 0 ? avg.p : null,
+    avgCarbs: daysWithData.length > 0 ? avg.c : null,
+    targetProtein: targets.p ?? null,
+    targetCarbs: targets.c ?? null,
+    candidateFoods,
+  }), [daysWithData.length, avg.p, avg.c, targets.p, targets.c, candidateFoods]);
 
   // Aderenza: % giorni in cui il cliente ha registrato qualcosa
   const adherence = daysWithData.length / data.length * 100;
@@ -4372,6 +4434,22 @@ function PeriodReport({ rows, targets, startDate, endDate, prevStart, prevEnd, t
           <div>Tot. {tot.f}g</div>
         </div>
       </div>
+
+      {/* Coach AI: quanto manca a proteine/carboidrati in media al giorno, con alimenti concreti */}
+      {macroGapMessages.length > 0 && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+          <div className="text-xs uppercase tracking-wider text-white font-bold mb-3 flex items-center gap-1.5">
+            🤖 Coach AI
+          </div>
+          <div className="space-y-2">
+            {macroGapMessages.map(m => (
+              <div key={m.id} className="text-[13px] text-red-400 leading-snug bg-red-500/10 border border-red-500/25 rounded-lg p-2.5">
+                {m.message}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Best / worst day */}
       {daysWithData.length > 0 && (

@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   estimateBMR, estimateTDEE, estimateCalorieTarget, computeWeightTrend,
-  computeLoggedIntakeAverages, assessWeeklyDietReport, estimateImpliedBalance,
+  computeLoggedIntakeAverages, assessWeeklyDietReport, assessMacroGaps, estimateImpliedBalance,
   assessLoggingReliability, computeAdherenceScore, computeRecoveryScore,
   computeTrainingLoad, generateRecommendations, computeMissingRequiredFields,
   computeDeloadPercent, suggestFoodsForNutrient, generateMealSuggestions,
@@ -245,6 +245,16 @@ describe('assessWeeklyDietReport', () => {
     const r = assessWeeklyDietReport({ daysLogged: 6, avgKcal: 2000, avgProtein: 119, targetKcal: 2000, targetProtein: 140 });
     expect(r.some(m => m.id === 'proteine-basse')).toBe(false);
   });
+
+  it('carboidrati medi sotto il target -> consiglio "carboidrati-bassi", coerente con quello proteico', () => {
+    const r = assessWeeklyDietReport({ daysLogged: 6, avgKcal: 2000, avgProtein: 140, avgCarbs: 150, targetKcal: 2000, targetProtein: 140, targetCarbs: 220 });
+    expect(r.some(m => m.id === 'carboidrati-bassi')).toBe(true);
+  });
+
+  it('senza target carboidrati impostato dal coach, nessun consiglio sui carboidrati fabbricato', () => {
+    const r = assessWeeklyDietReport({ daysLogged: 6, avgKcal: 2000, avgProtein: 140, avgCarbs: 100, targetKcal: 2000, targetProtein: 140, targetCarbs: null });
+    expect(r.some(m => m.id === 'carboidrati-bassi')).toBe(false);
+  });
 });
 
 const FOOD_DB = [
@@ -305,6 +315,44 @@ describe('suggestFoodsForNutrient', () => {
   it('nessun alimento candidato o gramsNeeded assente -> nessun crash, lista vuota', () => {
     expect(suggestFoodsForNutrient({ key: 'p', gramsNeeded: null, candidateFoods: FOOD_DB })).toEqual([]);
     expect(suggestFoodsForNutrient({ key: 'p', gramsNeeded: 30, candidateFoods: null })).toEqual([]);
+  });
+});
+
+describe('assessMacroGaps', () => {
+  it('proteine medie sotto il target -> messaggio con alimenti concreti e grammi', () => {
+    const r = assessMacroGaps({ avgProtein: 100, avgCarbs: null, targetProtein: 150, targetCarbs: null, candidateFoods: FOOD_DB });
+    expect(r).toHaveLength(1);
+    expect(r[0].id).toBe('proteine-basse');
+    expect(r[0].message).toContain('Petto di pollo');
+    expect(r[0].basis.gap).toBeCloseTo(50, 5);
+  });
+
+  it('carboidrati medi sotto il target -> messaggio distinto con alimenti concreti', () => {
+    const r = assessMacroGaps({ avgProtein: null, avgCarbs: 100, targetProtein: null, targetCarbs: 200, candidateFoods: FOOD_DB });
+    expect(r).toHaveLength(1);
+    expect(r[0].id).toBe('carboidrati-bassi');
+    expect(r[0].message).toContain('Riso bianco');
+  });
+
+  it('proteine e carboidrati entrambi bassi -> due messaggi indipendenti', () => {
+    const r = assessMacroGaps({ avgProtein: 90, avgCarbs: 100, targetProtein: 150, targetCarbs: 200, candidateFoods: FOOD_DB });
+    expect(r.map(m => m.id).sort()).toEqual(['carboidrati-bassi', 'proteine-basse']);
+  });
+
+  it('senza alimenti candidati, il numero del gap resta ma nessun nome di alimento viene inventato', () => {
+    const r = assessMacroGaps({ avgProtein: 100, avgCarbs: null, targetProtein: 150, targetCarbs: null, candidateFoods: [] });
+    expect(r[0].message).not.toContain('Ad esempio');
+    expect(r[0].basis.gap).toBeCloseTo(50, 5);
+  });
+
+  it('esattamente all\'85% del target non fa scattare alcun consiglio (soglia "<", non "<=")', () => {
+    const r = assessMacroGaps({ avgProtein: 119, avgCarbs: 187, targetProtein: 140, targetCarbs: 220, candidateFoods: FOOD_DB });
+    expect(r).toEqual([]);
+  });
+
+  it('senza target impostato per un macro, quel macro non genera alcun consiglio', () => {
+    const r = assessMacroGaps({ avgProtein: 90, avgCarbs: 100, targetProtein: null, targetCarbs: null, candidateFoods: FOOD_DB });
+    expect(r).toEqual([]);
   });
 });
 

@@ -603,6 +603,10 @@ const EXTRA_NUTRIENT_FIELDS = [
 // nel calcolo preview sia nel salvataggio nel diario.
 const NUTRIENT_KEYS = ['kj', 'sugars', 'sat', 'fiber', 'salt', ...EXTRA_NUTRIENT_FIELDS.map(([k]) => k)];
 
+// Icona per macronutriente nei suggerimenti del Coach AI (generateMealSuggestions): rende
+// riconoscibile a colpo d'occhio quale macro riguarda un consiglio, senza dover leggere il testo.
+const NUTRIENT_ICONS = { p: '🥩', c: '🍚', f: '🥑' };
+
 // Riconosce un multipack tipo "6 x 25 g" / "10x30 g" / "4 X 125g": restituisce il peso del
 // singolo pezzo SOLO quando il formato è inequivocabile, mai una stima quando non lo è. Questo
 // è esattamente il caso del bug segnalato: senza distinguere un multipack da un prodotto singolo,
@@ -1342,8 +1346,9 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
     if (error) { console.error('Errore caricamento report settimanale:', error); setLoadingWeeklyReport(false); return; }
     const intake = computeLoggedIntakeAverages(rows || [], 7);
     const messages = assessWeeklyDietReport({
-      avgKcal: intake.avgKcal, avgProtein: intake.avgProtein, daysLogged: intake.daysLogged,
-      targetKcal: targets?.kcal ?? null, targetProtein: targets?.protein ?? null,
+      avgKcal: intake.avgKcal, avgProtein: intake.avgProtein, avgCarbs: intake.avgCarbs, daysLogged: intake.daysLogged,
+      targetKcal: targets?.kcal ?? null, targetProtein: targets?.protein ?? null, targetCarbs: targets?.carbs ?? null,
+      candidateFoods: mealSuggestionFoods,
     });
     setWeeklyReport({ ...intake, messages });
     setLoadingWeeklyReport(false);
@@ -1853,8 +1858,12 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
                   : s.severity === 'action'
                   ? { bg: 'rgba(34,197,94,0.12)', border: 'rgba(34,197,94,0.3)', text: '#4ade80' }
                   : { bg: 'rgba(59,130,246,0.12)', border: 'rgba(59,130,246,0.3)', text: '#60a5fa' };
+                // Icona per macronutriente: rende i suggerimenti "azione" (grammi mancanti + alimenti)
+                // riconoscibili a colpo d'occhio senza dover leggere per intero il testo.
+                const icon = NUTRIENT_ICONS[s.nutrient];
                 return (
-                  <div key={s.id} style={{ background: stile.bg, border: `1px solid ${stile.border}`, borderRadius: '10px', padding: '12px 14px' }}>
+                  <div key={s.id} style={{ background: stile.bg, border: `1px solid ${stile.border}`, borderRadius: '10px', padding: '12px 14px', display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+                    {icon && <span style={{ fontSize: '18px', lineHeight: 1, flexShrink: 0 }}>{icon}</span>}
                     <div style={{ fontSize: '13px', color: stile.text, lineHeight: 1.4 }}>{s.message}</div>
                   </div>
                 );
