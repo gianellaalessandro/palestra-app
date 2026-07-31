@@ -2802,13 +2802,17 @@ const [uploading, setUploading] = useState(false);
             ))}
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-2 mb-3">
+        {/* Impilati invece che affiancati: un input nativo type="date" ha una larghezza minima
+            intrinseca (specie su iOS) che ignora la colonna grid assegnata e trabocca visivamente
+            sul campo accanto quando i due condividono la riga — min-w-0 sul contenitore non basta
+            a farlo restringere, va evitato l'affiancamento invece di inseguire il problema. */}
+        <div className="mb-3">
           <Field label="Data di nascita" type="date" value={dob} onChange={setDob} />
-          <div className="min-w-0">
-            <label className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5 block">Età (calcolata)</label>
-            <div className="w-full bg-black/20 border border-zinc-800 rounded-lg px-3 py-2.5 text-sm text-zinc-400">
-              {age != null ? `${age} anni` : '–'}
-            </div>
+        </div>
+        <div className="mb-3">
+          <label className="text-[10px] uppercase tracking-[0.15em] text-white font-bold mb-1.5 block">Età (calcolata)</label>
+          <div className="w-full bg-black/20 border border-zinc-800 rounded-lg px-3 py-2.5 text-sm text-zinc-400">
+            {age != null ? `${age} anni` : '–'}
           </div>
         </div>
         <div className="mb-3">
