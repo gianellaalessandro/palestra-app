@@ -3,7 +3,10 @@
 // prodotto fosse un multipack (es. una confezione da 6 barrette da 25g) o avesse una porzione
 // singola diversa dichiarata in etichetta — il bug segnalato dal cliente.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { parseMultipackPieceGrams, parseServingGrams, resolvePieceInfo, confirmImplausibleGrams, IMPLAUSIBLE_GRAMS_THRESHOLD } from './DietTracker.jsx';
+import {
+  parseMultipackPieceGrams, parseServingGrams, resolvePieceInfo, confirmImplausibleGrams, IMPLAUSIBLE_GRAMS_THRESHOLD,
+  confirmImplausibleUnitQty, IMPLAUSIBLE_UNIT_QTY_THRESHOLD, pluralizeUnit,
+} from './DietTracker.jsx';
 
 describe('parseMultipackPieceGrams', () => {
   it('multipack nel formato "NxYg" -> peso del singolo pezzo', () => {
@@ -120,5 +123,52 @@ describe('confirmImplausibleGrams', () => {
     expect(message).toContain('31250g');
     expect(message).toContain('31.3kg');
     expect(message).toContain('Bulgur e quinoa');
+  });
+});
+
+// Nato dallo stesso caso reale: la causa vera non era un errore di battitura ma un'ambiguità del
+// campo "quantità" per alimenti con una porzione dichiarata (es. 125g a porzione) — digitare "250"
+// pensando ai grammi viene invece letto come 250 porzioni. confirmImplausibleGrams da solo non
+// basta: un pezzo/porzione piccolo (es. 2g) può nascondere un conteggio assurdo dietro un totale in
+// grammi ancora plausibile (25 pezzi da 2g = 50g).
+describe('confirmImplausibleUnitQty', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('sotto la soglia -> nessuna conferma richiesta, sempre true', () => {
+    const confirmSpy = vi.fn();
+    vi.stubGlobal('confirm', confirmSpy);
+    expect(confirmImplausibleUnitQty(2, 'porzioni', 'Bulgur e quinoa')).toBe(true);
+    expect(confirmImplausibleUnitQty(IMPLAUSIBLE_UNIT_QTY_THRESHOLD, 'porzioni', 'Bulgur e quinoa')).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('sopra la soglia -> chiede conferma, il risultato riflette la scelta dell\'utente', () => {
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    expect(confirmImplausibleUnitQty(250, 'porzioni', 'Bulgur e quinoa')).toBe(true);
+
+    vi.stubGlobal('confirm', vi.fn(() => false));
+    expect(confirmImplausibleUnitQty(250, 'porzioni', 'Bulgur e quinoa')).toBe(false);
+  });
+
+  it('il messaggio riporta il conteggio esatto e il nome dell\'alimento', () => {
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirmSpy);
+    confirmImplausibleUnitQty(250, 'porzioni', 'Bulgur e quinoa');
+    const message = confirmSpy.mock.calls[0][0];
+    expect(message).toContain('250 porzioni');
+    expect(message).toContain('Bulgur e quinoa');
+  });
+});
+
+describe('pluralizeUnit', () => {
+  it('pluralizza correttamente i 3 unici valori possibili in tutta l\'app', () => {
+    expect(pluralizeUnit('porzione')).toBe('porzioni');
+    expect(pluralizeUnit('pezzo')).toBe('pezzi');
+    expect(pluralizeUnit('tazzina da caffè')).toBe('tazzine da caffè');
+  });
+
+  it('valore sconosciuto -> restituito invariato, mai un plurale indovinato', () => {
+    expect(pluralizeUnit('scatola')).toBe('scatola');
+    expect(pluralizeUnit(undefined)).toBeUndefined();
   });
 });

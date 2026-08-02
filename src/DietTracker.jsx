@@ -618,6 +618,31 @@ export function confirmImplausibleGrams(gv, foodName) {
   return confirm(`Hai inserito ${gv}g (${(gv / 1000).toFixed(1)}kg) di "${foodName}": è una quantità molto insolita per una singola porzione. Confermi che è corretta?`);
 }
 
+// Guardia distinta da IMPLAUSIBLE_GRAMS_THRESHOLD: quando un prodotto ha una porzione/pezzo molto
+// piccolo (es. 2g), un conteggio assurdo può restare comunque sotto i 3kg totali (25 pezzi da 2g =
+// 50g, un peso del tutto plausibile) pur essendo chiaramente un errore come NUMERO di pezzi/porzioni
+// mangiati in un pasto. Controlla solo il conteggio quando il totale in grammi non ha già fatto
+// scattare l'altra guardia, per non mostrare due conferme in sequenza per lo stesso errore.
+export const IMPLAUSIBLE_UNIT_QTY_THRESHOLD = 30;
+export function confirmImplausibleUnitQty(qty, unitLabel, foodName) {
+  if (qty <= IMPLAUSIBLE_UNIT_QTY_THRESHOLD) return true;
+  return confirm(`Hai inserito ${qty} ${unitLabel} di "${foodName}": è un numero insolito per un solo pasto. Confermi che è corretto?`);
+}
+
+// selected.unit ha solo 3 valori possibili in tutto il file: 'pezzo'/'porzione' da
+// resolvePieceInfo, più 'tazzina da caffè' impostato a mano su una voce di FOODS. Un caso
+// esplicito per ciascuno è corretto e più sicuro di un algoritmo generico di pluralizzazione
+// italiana: un precedente "finisce per 'a' -> 'e'" pluralizzava bene "tazzina da caffè" per
+// coincidenza ma non gestiva affatto "porzione" (plurale "porzioni") né "pezzo" (plurale
+// "pezzi"). Per qualunque valore non elencato qui, restituire il singolare invariato resta
+// comunque più onesto di un plurale indovinato che potrebbe risultare sbagliato.
+export function pluralizeUnit(unit) {
+  if (unit === 'porzione') return 'porzioni';
+  if (unit === 'pezzo') return 'pezzi';
+  if (unit === 'tazzina da caffè') return 'tazzine da caffè';
+  return unit;
+}
+
 // Riconosce un multipack tipo "6 x 25 g" / "10x30 g" / "4 X 125g": restituisce il peso del
 // singolo pezzo SOLO quando il formato è inequivocabile, mai una stima quando non lo è. Questo
 // è esattamente il caso del bug segnalato: senza distinguere un multipack da un prodotto singolo,
@@ -1659,11 +1684,6 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
     setGrams(n > 0 ? String(Math.round(n * selected.unitGrams * 100) / 100) : '');
   };
 
-  const pluralizeUnit = (unit) => {
-    const [first, ...rest] = unit.split(' ');
-    const firstPlural = first.endsWith('a') ? first.slice(0, -1) + 'e' : first;
-    return [firstPlural, ...rest].join(' ');
-  };
 
   // Senza food.unitGrams, "100" resta l'unica base sensata (i valori sono per 100g per
   // definizione OFF): con food.unitGrams disponibile (pezzo di un multipack o porzione
@@ -1773,6 +1793,11 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
   const addEntry = async () => {
     if (!selected || !preview || saving) return;
     const gv = parseFloat(grams) || 0;
+    if (selected.unit && gv <= IMPLAUSIBLE_GRAMS_THRESHOLD) {
+      const qty = parseFloat(unitQty) || 0;
+      const label = qty === 1 ? selected.unit : pluralizeUnit(selected.unit);
+      if (!confirmImplausibleUnitQty(qty, label, selected.n)) return;
+    }
     if (!confirmImplausibleGrams(gv, selected.n)) return;
     setSaving(true);
     try {
@@ -2071,11 +2096,17 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
                 )}
                 {selected.unit ? (
                   <div style={{ margin: '10px 0 12px' }}>
+                    {/* Placeholder esplicito "N. porzioni" (non un generico "Quantità"): un cliente
+                        abituato a digitare grammi (l'altro ramo, sotto) può facilmente non accorgersi
+                        che qui il numero viene moltiplicato per il peso della porzione — es. "250"
+                        letto come 250 porzioni da 125g invece che come 250g diventa 31.250g in silenzio.
+                        Il totale in grammi risultante è quindi mostrato subito, in evidenza, non come
+                        nota secondaria. */}
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                      <input type="number" value={unitQty} onChange={e => changeUnitQty(e.target.value)} placeholder="Quantità" autoFocus style={{ ...inputStyle, flex: 1 }} />
+                      <input type="number" value={unitQty} onChange={e => changeUnitQty(e.target.value)} placeholder={`N. ${selected.unit}`} autoFocus style={{ ...inputStyle, flex: 1 }} />
                       <span style={{ fontSize: '13px', color: '#a1a1aa' }}>{parseFloat(unitQty) === 1 ? selected.unit : pluralizeUnit(selected.unit)}</span>
                     </div>
-                    <div style={{ fontSize: '11px', color: '#71717a', marginTop: '4px' }}>≈ {grams || 0} g ({selected.unitGrams} g a {selected.unit})</div>
+                    <div style={{ fontSize: '13px', color: '#fbbf24', fontWeight: 600, marginTop: '6px' }}>= {grams || 0} g totali <span style={{ fontWeight: 400, color: '#a1a1aa' }}>({selected.unitGrams} g a {selected.unit})</span></div>
                   </div>
                 ) : (
                   <div style={{ margin: '10px 0 12px' }}>
