@@ -2,8 +2,8 @@
 // parser, l'app assumeva sempre 100g come quantità scansionata, indipendentemente dal fatto che il
 // prodotto fosse un multipack (es. una confezione da 6 barrette da 25g) o avesse una porzione
 // singola diversa dichiarata in etichetta — il bug segnalato dal cliente.
-import { describe, it, expect } from 'vitest';
-import { parseMultipackPieceGrams, parseServingGrams, resolvePieceInfo } from './DietTracker.jsx';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { parseMultipackPieceGrams, parseServingGrams, resolvePieceInfo, confirmImplausibleGrams, IMPLAUSIBLE_GRAMS_THRESHOLD } from './DietTracker.jsx';
 
 describe('parseMultipackPieceGrams', () => {
   it('multipack nel formato "NxYg" -> peso del singolo pezzo', () => {
@@ -86,5 +86,39 @@ describe('resolvePieceInfo (motore di decisione usato sia per i risultati OFF fr
     const r = resolvePieceInfo('confezione da 250g', '25 g');
     expect(r.unit).toBe('porzione');
     expect(r.unitGrams).toBe(25);
+  });
+});
+
+// Nato da un caso reale segnalato dal coach: un cliente ha digitato "31250" invece di una quantità
+// plausibile, e l'app ha salvato in silenzio 45938 kcal per una sola voce del diario (totale
+// giornaliero assurdo). confirmImplausibleGrams non inventa mai un valore diverso da quello
+// digitato: chiede solo conferma esplicita sopra la soglia, senza bloccare un caso limite reale.
+describe('confirmImplausibleGrams', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('sotto la soglia -> nessuna conferma richiesta, sempre true', () => {
+    const confirmSpy = vi.fn();
+    vi.stubGlobal('confirm', confirmSpy);
+    expect(confirmImplausibleGrams(300, 'Pollo')).toBe(true);
+    expect(confirmImplausibleGrams(IMPLAUSIBLE_GRAMS_THRESHOLD, 'Pollo')).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('sopra la soglia -> chiede conferma, il risultato riflette la scelta dell\'utente', () => {
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    expect(confirmImplausibleGrams(31250, 'Bulgur e quinoa')).toBe(true);
+
+    vi.stubGlobal('confirm', vi.fn(() => false));
+    expect(confirmImplausibleGrams(31250, 'Bulgur e quinoa')).toBe(false);
+  });
+
+  it('il messaggio di conferma riporta il valore esatto digitato, mai un numero diverso', () => {
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirmSpy);
+    confirmImplausibleGrams(31250, 'Bulgur e quinoa');
+    const message = confirmSpy.mock.calls[0][0];
+    expect(message).toContain('31250g');
+    expect(message).toContain('31.3kg');
+    expect(message).toContain('Bulgur e quinoa');
   });
 });

@@ -607,6 +607,17 @@ const NUTRIENT_KEYS = ['kj', 'sugars', 'sat', 'fiber', 'salt', ...EXTRA_NUTRIENT
 // riconoscibile a colpo d'occhio quale macro riguarda un consiglio, senza dover leggere il testo.
 const NUTRIENT_ICONS = { p: '🥩', c: '🍚', f: '🥑' };
 
+// Sopra questa soglia una singola porzione è quasi certamente un errore di battitura (es. "31250"
+// invece di "312,5" o "125") piuttosto che un pasto reale: 3kg è già estremamente generoso (più di
+// una teglia di lasagne intera). Non blocca il salvataggio — chiede solo conferma esplicita, cosi
+// un caso limite genuino resta comunque possibile, ma un fat-finger non produce più in silenzio un
+// totale giornaliero assurdo (kcal/macro moltiplicati per centinaia di volte il valore reale).
+export const IMPLAUSIBLE_GRAMS_THRESHOLD = 3000;
+export function confirmImplausibleGrams(gv, foodName) {
+  if (gv <= IMPLAUSIBLE_GRAMS_THRESHOLD) return true;
+  return confirm(`Hai inserito ${gv}g (${(gv / 1000).toFixed(1)}kg) di "${foodName}": è una quantità molto insolita per una singola porzione. Confermi che è corretta?`);
+}
+
 // Riconosce un multipack tipo "6 x 25 g" / "10x30 g" / "4 X 125g": restituisce il peso del
 // singolo pezzo SOLO quando il formato è inequivocabile, mai una stima quando non lo è. Questo
 // è esattamente il caso del bug segnalato: senza distinguere un multipack da un prodotto singolo,
@@ -1689,7 +1700,10 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
     const rows = [];
     scanQueue.forEach(({ key, food, grams: g }) => {
       const gv = parseFloat(g);
-      if (!gv || gv <= 0) { skippedKeys.push(key); skippedNames.push(food.n); return; }
+      // Stessa soglia di plausibilità del salvataggio singolo (IMPLAUSIBLE_GRAMS_THRESHOLD): qui
+      // niente conferma per-riga (fastidiosa su più elementi), l'elemento resta semplicemente in
+      // coda da correggere, come già avviene per una quantità vuota o non valida.
+      if (!gv || gv <= 0 || gv > IMPLAUSIBLE_GRAMS_THRESHOLD) { skippedKeys.push(key); skippedNames.push(food.n); return; }
       const r = gv / 100;
       const scaled = { kcal: Math.round(food.kcal * r), p: Math.round(food.p * r * 10) / 10, c: Math.round(food.c * r * 10) / 10, f: Math.round(food.f * r * 10) / 10 };
       NUTRIENT_KEYS.forEach(k => {
@@ -1758,6 +1772,8 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
 
   const addEntry = async () => {
     if (!selected || !preview || saving) return;
+    const gv = parseFloat(grams) || 0;
+    if (!confirmImplausibleGrams(gv, selected.n)) return;
     setSaving(true);
     try {
       const { error } = await supabase.from('food_log').insert({
