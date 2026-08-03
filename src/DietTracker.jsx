@@ -24,7 +24,7 @@ async function createBarcodeReader() {
 // fiber (fibre), salt (sale). Fonte: tabelle di composizione standard italiane/UE (stesso
 // riferimento già usato per i valori kcal/p/c/f preesistenti) — alimenti generici non di marca,
 // non dati di prodotti commerciali specifici (per quelli si usa la ricerca Open Food Facts sotto).
-const FOODS = [
+export const FOODS = [
   { n: 'Pasta di semola (cruda)', cat: 'cereali', kcal: 353, p: 11, c: 71, sugars: 3.2, f: 1.5, sat: 0.3, fiber: 3, salt: 0.01 },
   { n: 'Pasta integrale (cruda)', cat: 'cereali', kcal: 345, p: 13, c: 66, sugars: 2.5, f: 2.5, sat: 0.4, fiber: 8.5, salt: 0.01 },
   { n: 'Riso bianco (crudo)', cat: 'cereali', kcal: 358, p: 6.7, c: 80, sugars: 0.1, f: 0.4, sat: 0.1, fiber: 1.3, salt: 0.01 },
@@ -75,7 +75,16 @@ const FOODS = [
   { n: 'Calamari', cat: 'pesce', kcal: 92, p: 16, c: 3, sugars: 0, f: 1.5, sat: 0.3, fiber: 0, salt: 0.3 },
   { n: 'Polpo', cat: 'pesce', kcal: 82, p: 15, c: 2, sugars: 0, f: 1, sat: 0.2, fiber: 0, salt: 0.4 },
   { n: 'Cozze', cat: 'pesce', kcal: 86, p: 12, c: 4, sugars: 0, f: 2, sat: 0.4, fiber: 0, salt: 0.6 },
-  { n: 'Uovo intero', cat: 'uova', kcal: 143, p: 13, c: 0.7, sugars: 0.7, f: 9.5, sat: 3.1, fiber: 0, salt: 0.3 },
+  // sizes: pesi medi della sola parte edibile (guscio escluso) per taglia, coerenti con i valori
+  // per 100g qui sopra (riferiti anch'essi al solo albume+tuorlo). Le taglie normative UE
+  // (Reg. CE 589/2008: S<53g, M53-63g, L63-73g, XL>=73g) sono invece pesate CON il guscio: usarle
+  // direttamente sovrastimerebbe le calorie del ~10% (peso medio del guscio).
+  { n: 'Uovo intero', cat: 'uova', kcal: 143, p: 13, c: 0.7, sugars: 0.7, f: 9.5, sat: 3.1, fiber: 0, salt: 0.3, sizes: [
+    { label: 'Piccolo', grams: 40 },
+    { label: 'Medio', grams: 50 },
+    { label: 'Grande', grams: 60 },
+    { label: 'Extra grande', grams: 70 },
+  ] },
   { n: 'Albume', cat: 'uova', kcal: 52, p: 11, c: 0.7, sugars: 0.7, f: 0.2, sat: 0, fiber: 0, salt: 0.3 },
   { n: 'Latte parz. scremato', cat: 'latticini', kcal: 46, p: 3.3, c: 5, sugars: 5, f: 1.5, sat: 0.9, fiber: 0, salt: 0.13 },
   { n: 'Yogurt greco', cat: 'latticini', kcal: 97, p: 9, c: 4, sugars: 4, f: 5, sat: 3.2, fiber: 0, salt: 0.1 },
@@ -2110,6 +2119,26 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
                   </div>
                 ) : (
                   <div style={{ margin: '10px 0 12px' }}>
+                    {selected.sizes && (
+                      <div style={{ marginBottom: '8px' }}>
+                        <div style={{ fontSize: '11px', color: '#a1a1aa', marginBottom: '6px' }}>Dimensione (grammi già calcolati):</div>
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                          {selected.sizes.map(size => {
+                            const active = parseFloat(grams) === size.grams;
+                            return (
+                              <button key={size.label} type="button" onClick={() => setGrams(String(size.grams))} style={{
+                                padding: '6px 10px', borderRadius: '8px', fontSize: '12px', cursor: 'pointer',
+                                border: active ? '1px solid #ef4444' : '1px solid #3f3f46',
+                                background: active ? 'rgba(239,68,68,0.15)' : '#27272a',
+                                color: active ? '#ef4444' : '#e4e4e7',
+                              }}>
+                                {size.label} <span style={{ opacity: 0.7 }}>({size.grams}g)</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                       <input type="number" value={grams} onChange={e => setGrams(e.target.value)} placeholder="Grammi" autoFocus style={{ ...inputStyle, flex: 1 }} />
                       <span style={{ fontSize: '13px', color: '#a1a1aa' }}>g</span>

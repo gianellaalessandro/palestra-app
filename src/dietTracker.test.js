@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   parseMultipackPieceGrams, parseServingGrams, resolvePieceInfo, confirmImplausibleGrams, IMPLAUSIBLE_GRAMS_THRESHOLD,
-  confirmImplausibleUnitQty, IMPLAUSIBLE_UNIT_QTY_THRESHOLD, pluralizeUnit,
+  confirmImplausibleUnitQty, IMPLAUSIBLE_UNIT_QTY_THRESHOLD, pluralizeUnit, FOODS,
 } from './DietTracker.jsx';
 
 describe('parseMultipackPieceGrams', () => {
@@ -157,6 +157,27 @@ describe('confirmImplausibleUnitQty', () => {
     const message = confirmSpy.mock.calls[0][0];
     expect(message).toContain('250 porzioni');
     expect(message).toContain('Bulgur e quinoa');
+  });
+});
+
+// Nato da una richiesta del coach: quando un cliente registra "uova", vuole poter scegliere la
+// taglia (piccolo/medio/grande/extra grande) invece di dover indovinare i grammi a occhio.
+// I grammi per taglia devono restare coerenti con kcal/p/c/f per 100g già presenti sulla stessa
+// voce, che sono valori della sola parte edibile (guscio escluso): usare le fasce di peso
+// normative UE (che includono il guscio) sovrastimerebbe le calorie.
+describe('FOODS: "Uovo intero" ha le taglie per la selezione rapida', () => {
+  it('espone 4 taglie con pesi in grammi crescenti', () => {
+    const uovo = FOODS.find(f => f.n === 'Uovo intero');
+    expect(uovo.sizes).toBeDefined();
+    expect(uovo.sizes.map(s => s.label)).toEqual(['Piccolo', 'Medio', 'Grande', 'Extra grande']);
+    const grams = uovo.sizes.map(s => s.grams);
+    expect(grams).toEqual([...grams].sort((a, b) => a - b));
+    grams.forEach(g => expect(g).toBeGreaterThan(0));
+  });
+
+  it('non introduce le taglie su Albume o Uova di quaglia, non richieste', () => {
+    expect(FOODS.find(f => f.n === 'Albume').sizes).toBeUndefined();
+    expect(FOODS.find(f => f.n === 'Uova di quaglia').sizes).toBeUndefined();
   });
 });
 
