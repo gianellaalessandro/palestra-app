@@ -23,11 +23,24 @@ function addDays(s, n) {
   return toStr(dt);
 }
 
-export default function CoachAthleteDiet({ athleteId, athleteName, onClose }) {
+export default function CoachAthleteDiet({ athleteId, athleteName, coachId, onClose }) {
   const today = toStr(new Date());
   const [date, setDate] = useState(today);
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [shopSettings, setShopSettings] = useState(null);
+
+  // Stesse impostazioni "Vai allo Shop" usate nel diario del cliente (DietTracker.jsx): qui
+  // coachId è sempre il coach già loggato (questo componente è raggiungibile solo da lui), non va
+  // ricavato dal profilo dell'atleta.
+  useEffect(() => {
+    if (!coachId) { setShopSettings(null); return; }
+    supabase.from('product_link_settings').select('link_template, discount_code').eq('coach_id', coachId).maybeSingle()
+      .then(({ data, error }) => {
+        if (error) { console.error('Errore caricamento impostazioni shop:', error); return; }
+        setShopSettings(data || null);
+      });
+  }, [coachId]);
 
   useEffect(() => {
   // Contatore di generazione invece di un semplice booleano "cancelled": un booleano protegge
@@ -148,6 +161,15 @@ export default function CoachAthleteDiet({ athleteId, athleteName, onClose }) {
                     </div>
                   )}
                   {e.note && <div style={{ fontSize: '11px', color: '#93c5fd', marginTop: '3px', fontStyle: 'italic' }}>📝 {e.note}</div>}
+                  {e.brand === 'One More Nutrition' && shopSettings?.link_template && (
+                    <a href={shopSettings.link_template} target="_blank" rel="noopener noreferrer" style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '8px',
+                      padding: '7px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)',
+                      borderRadius: '8px', color: '#ef4444', fontSize: '11px', fontWeight: 'bold', textDecoration: 'none',
+                    }}>
+                      🛒 Vai allo Shop{shopSettings.discount_code && ` · codice ${shopSettings.discount_code}`}
+                    </a>
+                  )}
                 </div>
               );
             })}

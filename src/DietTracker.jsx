@@ -1743,6 +1743,7 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
         user_id: userId, log_date: date, food_name: food.n + ` (${gv}g)`, grams: gv,
         kcal: scaled.kcal, protein: scaled.p, carbs: scaled.c, fat: scaled.f,
         sugars: scaled.sugars ?? null, saturated_fat: scaled.sat ?? null, fiber: scaled.fiber ?? null, salt: scaled.salt ?? null,
+        brand: food.brand || null,
       });
     });
     if (!rows.length) {
@@ -1789,7 +1790,7 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
       if (!prevEntries?.length) { alert('Nessun pasto precedente da copiare.'); return; }
       const rows = prevEntries.map(e => ({
         user_id: userId, log_date: date, food_name: e.food_name, grams: e.grams, kcal: e.kcal, protein: e.protein, carbs: e.carbs, fat: e.fat,
-        sugars: e.sugars, saturated_fat: e.saturated_fat, fiber: e.fiber, salt: e.salt,
+        sugars: e.sugars, saturated_fat: e.saturated_fat, fiber: e.fiber, salt: e.salt, brand: e.brand ?? null,
       }));
       const { error } = await supabase.from('food_log').insert(rows);
       if (error) { alert('Errore durante la copia del pasto precedente.'); return; }
@@ -1814,7 +1815,7 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
         user_id: userId, log_date: date, food_name: selected.n + (grams ? ' (' + grams + 'g)' : ''),
         grams: parseFloat(grams) || 0, kcal: preview.kcal, protein: preview.p, carbs: preview.c, fat: preview.f,
         sugars: preview.sugars ?? null, saturated_fat: preview.sat ?? null, fiber: preview.fiber ?? null, salt: preview.salt ?? null,
-        note: note.trim() || null,
+        note: note.trim() || null, brand: selected.brand || null,
       });
       if (error) { console.error('Errore aggiunta alimento:', error); alert('Errore durante il salvataggio, riprova.'); return; }
       setSelected(null); setGrams(''); setUnitQty('1'); setQuery(''); setNote('');
@@ -1877,6 +1878,10 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
           <div style={{ fontSize: '16px', fontWeight: 'bold', letterSpacing: '0.05em' }}>🍎 LA MIA DIETA</div>
           <div style={{ fontSize: '11px', color: '#a1a1aa' }}>Oggi · {fmtDate(date)}</div>
         </div>
+        {shopSettings?.link_template && (
+          <a href={shopSettings.link_template} target="_blank" rel="noopener noreferrer" title="Vai allo Shop"
+            style={{ background: '#ef4444', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '16px', cursor: 'pointer', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}>🛒</a>
+        )}
         <button onClick={() => { setShowWeeklyReport(true); loadWeeklyReport(); }} title="Report settimanale" style={{ background: '#27272a', border: 'none', color: 'white', width: '36px', height: '36px', borderRadius: '10px', fontSize: '16px', cursor: 'pointer', flexShrink: 0 }}>📊</button>
       </div>
       {showWeeklyReport && (

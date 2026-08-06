@@ -399,6 +399,7 @@ function SettingsPanel({ onClose, userId }) {
           <CoachAthleteDiet
             athleteId={viewingAthlete.id}
             athleteName={((viewingAthlete.name || '') + ' ' + (viewingAthlete.surname || '')).trim() || 'Atleta'}
+            coachId={userId}
             onClose={() => setViewingAthlete(null)}
           />
         </Suspense>
