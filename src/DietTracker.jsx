@@ -622,7 +622,16 @@ const NUTRIENT_ICONS = { p: '🥩', c: '🍚', f: '🥑' };
 // un caso limite genuino resta comunque possibile, ma un fat-finger non produce più in silenzio un
 // totale giornaliero assurdo (kcal/macro moltiplicati per centinaia di volte il valore reale).
 export const IMPLAUSIBLE_GRAMS_THRESHOLD = 3000;
+// Simmetrica alla soglia massima: un valore diverso da zero ma sotto 1g (es. "0.186" invece di
+// "186") azzera in silenzio kcal e proteine di un pasto reale — riscontrato su un caso reale dove
+// un intero secondo piatto è sparito dal totale giornaliero senza alcun avviso, portando a
+// concludere erroneamente che l'apporto proteico fosse basso quando in realtà non era mai stato
+// contato. Non copre lo 0 esatto (già gestito a monte come "grammi non inseriti").
+export const IMPLAUSIBLE_MIN_GRAMS_THRESHOLD = 1;
 export function confirmImplausibleGrams(gv, foodName) {
+  if (gv > 0 && gv < IMPLAUSIBLE_MIN_GRAMS_THRESHOLD) {
+    return confirm(`Hai inserito ${gv}g di "${foodName}": è una quantità quasi nulla per una singola porzione. Confermi che è corretta?`);
+  }
   if (gv <= IMPLAUSIBLE_GRAMS_THRESHOLD) return true;
   return confirm(`Hai inserito ${gv}g (${(gv / 1000).toFixed(1)}kg) di "${foodName}": è una quantità molto insolita per una singola porzione. Confermi che è corretta?`);
 }
@@ -1732,7 +1741,7 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
       // Stessa soglia di plausibilità del salvataggio singolo (IMPLAUSIBLE_GRAMS_THRESHOLD): qui
       // niente conferma per-riga (fastidiosa su più elementi), l'elemento resta semplicemente in
       // coda da correggere, come già avviene per una quantità vuota o non valida.
-      if (!gv || gv <= 0 || gv > IMPLAUSIBLE_GRAMS_THRESHOLD) { skippedKeys.push(key); skippedNames.push(food.n); return; }
+      if (!gv || gv <= 0 || gv > IMPLAUSIBLE_GRAMS_THRESHOLD || gv < IMPLAUSIBLE_MIN_GRAMS_THRESHOLD) { skippedKeys.push(key); skippedNames.push(food.n); return; }
       const r = gv / 100;
       const scaled = { kcal: Math.round(food.kcal * r), p: Math.round(food.p * r * 10) / 10, c: Math.round(food.c * r * 10) / 10, f: Math.round(food.f * r * 10) / 10 };
       NUTRIENT_KEYS.forEach(k => {

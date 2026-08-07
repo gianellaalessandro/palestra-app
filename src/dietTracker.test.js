@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   parseMultipackPieceGrams, parseServingGrams, resolvePieceInfo, confirmImplausibleGrams, IMPLAUSIBLE_GRAMS_THRESHOLD,
-  confirmImplausibleUnitQty, IMPLAUSIBLE_UNIT_QTY_THRESHOLD, pluralizeUnit, FOODS,
+  IMPLAUSIBLE_MIN_GRAMS_THRESHOLD, confirmImplausibleUnitQty, IMPLAUSIBLE_UNIT_QTY_THRESHOLD, pluralizeUnit, FOODS,
 } from './DietTracker.jsx';
 
 describe('parseMultipackPieceGrams', () => {
@@ -123,6 +123,30 @@ describe('confirmImplausibleGrams', () => {
     expect(message).toContain('31250g');
     expect(message).toContain('31.3kg');
     expect(message).toContain('Bulgur e quinoa');
+  });
+
+  // Nato da un caso reale opposto al precedente: un cliente ha digitato "0.186" invece di "186",
+  // e l'app ha salvato in silenzio 0 kcal / 0 proteine per un intero secondo piatto (nessuna delle
+  // due soglie preesistenti lo intercetta: 0.186g è ben sotto anche la soglia massima). Il totale
+  // giornaliero risultava così artificiosamente basso in proteine nonostante il pasto fosse reale.
+  it('valore diverso da zero ma quasi nullo -> chiede conferma', () => {
+    const confirmSpy = vi.fn();
+    vi.stubGlobal('confirm', confirmSpy);
+    expect(confirmImplausibleGrams(0, 'Cotoletta alla milanese')).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    expect(confirmImplausibleGrams(0.186, 'Cotoletta alla milanese')).toBe(true);
+
+    vi.stubGlobal('confirm', vi.fn(() => false));
+    expect(confirmImplausibleGrams(0.186, 'Cotoletta alla milanese')).toBe(false);
+  });
+
+  it('esattamente alla soglia minima (1g) -> nessuna conferma richiesta', () => {
+    const confirmSpy = vi.fn();
+    vi.stubGlobal('confirm', confirmSpy);
+    expect(confirmImplausibleGrams(IMPLAUSIBLE_MIN_GRAMS_THRESHOLD, 'Caffè (senza zucchero)')).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 });
 
