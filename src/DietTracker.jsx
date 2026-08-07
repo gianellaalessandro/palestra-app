@@ -612,6 +612,28 @@ const EXTRA_NUTRIENT_FIELDS = [
 // nel calcolo preview sia nel salvataggio nel diario.
 const NUTRIENT_KEYS = ['kj', 'sugars', 'sat', 'fiber', 'salt', ...EXTRA_NUTRIENT_FIELDS.map(([k]) => k)];
 
+// Scala i valori nutrizionali di un alimento (sempre per 100g, sia per FOODS/coach sia per i
+// risultati Open Food Facts/scanner) sulla quantità realmente inserita. Unica funzione usata sia
+// dall'anteprima mostrata al cliente sia dal salvataggio nel diario (aggiunta singola e coda
+// scanner): prima di questa estrazione la stessa formula era duplicata in entrambi i punti, con
+// il rischio concreto che una modifica futura la corregga in un punto e non nell'altro, facendo
+// divergere silenziosamente quello che il cliente vede da quello che viene davvero salvato.
+// Sempre e solo valore_per_100g × grammi / 100, una volta sola: mai una doppia moltiplicazione.
+export function scaleNutrientsByGrams(food, grams) {
+  const r = grams / 100;
+  const result = {
+    kcal: Math.round(food.kcal * r),
+    p: Math.round(food.p * r * 10) / 10,
+    c: Math.round(food.c * r * 10) / 10,
+    f: Math.round(food.f * r * 10) / 10,
+  };
+  NUTRIENT_KEYS.forEach(k => {
+    const v = food[k];
+    result[k] = (v === undefined || v === null) ? undefined : Math.round(v * r * 100) / 100;
+  });
+  return result;
+}
+
 // Icona per macronutriente nei suggerimenti del Coach AI (generateMealSuggestions): rende
 // riconoscibile a colpo d'occhio quale macro riguarda un consiglio, senza dover leggere il testo.
 const NUTRIENT_ICONS = { p: '🥩', c: '🍚', f: '🥑' };
@@ -1674,13 +1696,7 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
     if (!selected || !grams) return null;
     const g = parseFloat(grams);
     if (!g || g <= 0) return null;
-    const r = g / 100;
-    const result = { kcal: Math.round(selected.kcal * r), p: Math.round(selected.p * r * 10) / 10, c: Math.round(selected.c * r * 10) / 10, f: Math.round(selected.f * r * 10) / 10 };
-    NUTRIENT_KEYS.forEach(k => {
-      const v = selected[k];
-      result[k] = (v === undefined || v === null) ? undefined : Math.round(v * r * 100) / 100;
-    });
-    return result;
+    return scaleNutrientsByGrams(selected, g);
   }, [selected, grams]);
 
   const selectFood = (food) => {
@@ -1742,12 +1758,7 @@ export default function DietTracker({ userId, coachId, onClose, fase }) {
       // niente conferma per-riga (fastidiosa su più elementi), l'elemento resta semplicemente in
       // coda da correggere, come già avviene per una quantità vuota o non valida.
       if (!gv || gv <= 0 || gv > IMPLAUSIBLE_GRAMS_THRESHOLD || gv < IMPLAUSIBLE_MIN_GRAMS_THRESHOLD) { skippedKeys.push(key); skippedNames.push(food.n); return; }
-      const r = gv / 100;
-      const scaled = { kcal: Math.round(food.kcal * r), p: Math.round(food.p * r * 10) / 10, c: Math.round(food.c * r * 10) / 10, f: Math.round(food.f * r * 10) / 10 };
-      NUTRIENT_KEYS.forEach(k => {
-        const v = food[k];
-        scaled[k] = (v === undefined || v === null) ? undefined : Math.round(v * r * 100) / 100;
-      });
+      const scaled = scaleNutrientsByGrams(food, gv);
       rows.push({
         user_id: userId, log_date: date, food_name: food.n + ` (${gv}g)`, grams: gv,
         kcal: scaled.kcal, protein: scaled.p, carbs: scaled.c, fat: scaled.f,

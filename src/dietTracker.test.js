@@ -6,6 +6,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   parseMultipackPieceGrams, parseServingGrams, resolvePieceInfo, confirmImplausibleGrams, IMPLAUSIBLE_GRAMS_THRESHOLD,
   IMPLAUSIBLE_MIN_GRAMS_THRESHOLD, confirmImplausibleUnitQty, IMPLAUSIBLE_UNIT_QTY_THRESHOLD, pluralizeUnit, FOODS,
+  scaleNutrientsByGrams,
 } from './DietTracker.jsx';
 
 describe('parseMultipackPieceGrams', () => {
@@ -215,5 +216,69 @@ describe('pluralizeUnit', () => {
   it('valore sconosciuto -> restituito invariato, mai un plurale indovinato', () => {
     expect(pluralizeUnit('scatola')).toBe('scatola');
     expect(pluralizeUnit(undefined)).toBeUndefined();
+  });
+});
+
+// Verifica end-to-end del calcolo kcal/proteine/carboidrati/grassi richiesta dal coach dopo
+// l'incidente dei 45938 kcal: unica funzione usata sia per l'anteprima mostrata al cliente sia
+// per il salvataggio nel diario (salvataggio singolo e coda scanner), quindi provarla qui prova
+// entrambi i punti contemporaneamente. Sempre valore_per_100g × grammi / 100, mai due volte.
+describe('scaleNutrientsByGrams (motore di calcolo kcal/macro: anteprima e salvataggio nel diario)', () => {
+  it('caso reale: Total Whey Protein (One More Nutrition), 30g = esattamente 1 porzione dichiarata', () => {
+    // Dati reali da DB: 111 kcal / 21.6 p / 2.1 c / 1.7 f per 30g (porzione dichiarata dal coach),
+    // già normalizzati a "per 100g" dal caricatore degli alimenti del coach (factor = 100/30).
+    const whey100g = { kcal: 370, p: 72, c: 7, f: 5.7, sugars: 5.7, sat: 2.7, fiber: undefined, salt: 0.73 };
+    const r = scaleNutrientsByGrams(whey100g, 30);
+    // Il punto centrale della richiesta del coach: kcal/proteine/carboidrati/grassi devono
+    // ritornare ESATTAMENTE al valore per porzione originale, non un'approssimazione.
+    expect(r.kcal).toBe(111);
+    expect(r.p).toBe(21.6);
+    expect(r.c).toBe(2.1);
+    expect(r.f).toBe(1.7);
+  });
+
+  it('caso reale: Creatina Monoidrata (OstroVit), 5g = circa 0 kcal, mai un valore inventato', () => {
+    // Dato reale da DB (products, fonte Open Food Facts, corretto in questa stessa sessione):
+    // creatina monoidrata pura è fisiologicamente ~0 kcal/proteine/carbo/grassi.
+    const creatina100g = { kcal: 0, p: 0, c: 0, f: 0 };
+    const r = scaleNutrientsByGrams(creatina100g, 5);
+    expect(r.kcal).toBe(0);
+    expect(r.p).toBe(0);
+    expect(r.c).toBe(0);
+    expect(r.f).toBe(0);
+  });
+
+  it('scalare a 100g restituisce esattamente i valori per 100g di partenza (identità)', () => {
+    const food = { kcal: 253, p: 18.4, c: 41.2, f: 3.9, sugars: 6.1, sat: 1.2, fiber: 4.5, salt: 0.87 };
+    const r = scaleNutrientsByGrams(food, 100);
+    expect(r).toEqual({ kcal: 253, p: 18.4, c: 41.2, f: 3.9, kj: undefined, sugars: 6.1, sat: 1.2, fiber: 4.5, salt: 0.87,
+      mono: undefined, poly: undefined, sodium: undefined, cholesterol: undefined, potassium: undefined, calcium: undefined,
+      magnesium: undefined, iron: undefined, vitaminA: undefined, vitaminC: undefined, vitaminD: undefined, vitaminE: undefined,
+      vitaminB1: undefined, vitaminB2: undefined, vitaminB6: undefined, vitaminB12: undefined, folate: undefined });
+  });
+
+  it('quantità con decimali "scomodi" -> una sola moltiplicazione, mai applicata due volte', () => {
+    // 137g di un alimento a 245 kcal/100g: 245 * 1.37 = 335.65 -> arrotondato a 336, non un
+    // valore doppio (671) che tradirebbe una doppia applicazione della formula.
+    const food = { kcal: 245, p: 20, c: 30, f: 10 };
+    const r = scaleNutrientsByGrams(food, 137);
+    expect(r.kcal).toBe(336);
+    expect(r.p).toBe(27.4);
+    expect(r.c).toBe(41.1);
+    expect(r.f).toBe(13.7);
+  });
+
+  it('grammi vicini allo zero -> valori vicini allo zero, mai un intero pasto sparito silenziosamente né inventato', () => {
+    const food = { kcal: 143, p: 13, c: 0.7, f: 9.5 };
+    const r = scaleNutrientsByGrams(food, 0.186);
+    expect(r.kcal).toBe(0); // Math.round(143 * 0.00186) = Math.round(0.266) = 0: corretto per una quantità
+    expect(r.p).toBe(0);    // così piccola, non un bug — è il caso reale che ha portato a IMPLAUSIBLE_MIN_GRAMS_THRESHOLD.
+  });
+
+  it('un nutriente non dichiarato (undefined/null) resta undefined dopo lo scaling, mai un finto 0', () => {
+    const food = { kcal: 100, p: 10, c: 10, f: 5, fiber: undefined, sodium: null };
+    const r = scaleNutrientsByGrams(food, 50);
+    expect(r.fiber).toBeUndefined();
+    expect(r.sodium).toBeUndefined();
   });
 });
