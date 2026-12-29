@@ -1080,7 +1080,6 @@ function ExerciseVideoBlock({ exerciseId, exerciseName, existingVideo, uploading
           ref={inputRef}
           type="file"
           accept="video/*"
-          capture="environment"
           style={{ display: 'none' }}
           onChange={e => {
             const file = e.target.files?.[0];
