@@ -1044,6 +1044,58 @@ function BlockTimer({ block }) {
 }
 
 // ---------- WORKOUT SESSION (timer + serie) ----------
+// Video dell'esecuzione del cliente per un singolo esercizio: mostra quello già caricato (se
+// c'è) con un player, altrimenti il pulsante per caricarne uno. Il player vero e proprio
+// recupera l'URL firmato solo quando serve (bucket privato, non pubblico) invece che per tutti
+// gli esercizi al caricamento della schermata.
+function ExerciseVideoBlock({ exerciseId, exerciseName, existingVideo, uploading, onUpload }) {
+  const [signedUrl, setSignedUrl] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    setSignedUrl(null);
+    if (!existingVideo?.video_path) return;
+    supabase.storage.from('exercise-videos').createSignedUrl(existingVideo.video_path, 3600).then(({ data, error }) => {
+      if (cancelled) return;
+      if (error) { console.error('Errore URL video esercizio:', error); return; }
+      setSignedUrl(data?.signedUrl || null);
+    });
+    return () => { cancelled = true; };
+  }, [existingVideo?.video_path]);
+
+  const inputRef = useRef(null);
+  const isUploading = uploading === exerciseId;
+
+  return (
+    <div style={{ background: '#09090b', border: '1px solid #27272a', borderRadius: '8px', padding: '8px 10px', marginBottom: '10px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+        <span style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#71717a', fontWeight: 'bold' }}>Il tuo video</span>
+        <button
+          onClick={() => inputRef.current?.click()}
+          disabled={isUploading}
+          style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '11px', fontWeight: 'bold', cursor: isUploading ? 'default' : 'pointer', opacity: isUploading ? 0.5 : 1, padding: 0 }}
+        >
+          {isUploading ? 'Caricamento...' : existingVideo ? 'Sostituisci' : '🎥 Carica video'}
+        </button>
+        <input
+          ref={inputRef}
+          type="file"
+          accept="video/*"
+          capture="environment"
+          style={{ display: 'none' }}
+          onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) onUpload(exerciseId, exerciseName, file);
+          }}
+        />
+      </div>
+      {signedUrl && (
+        <video controls preload="metadata" src={signedUrl} style={{ width: '100%', marginTop: '8px', borderRadius: '6px', maxHeight: '220px', background: '#000' }} />
+      )}
+    </div>
+  );
+}
+
 function WorkoutSession({ workout, previousSessions, onSave, onCancel, recoveryScore = null }) {
   const lastSession = previousSessions[previousSessions.length - 1];
   const { profile } = useContext(UserContext);
@@ -1098,6 +1150,28 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel, recoveryS
       };
     })
   );
+  // Ultimo video di esecuzione caricato dal cliente per ciascun esercizio di questa scheda,
+  // indicizzato per exercise_id (id stabile assegnato dal coach nel builder): tiene solo
+  // l'ultimo per id, le versioni precedenti restano in storage/DB ma non vengono mostrate qui.
+  const [exerciseVideos, setExerciseVideos] = useState({});
+  useEffect(() => {
+    let cancelled = false;
+    if (!workout?.id) return;
+    supabase
+      .from('exercise_videos')
+      .select('id, exercise_id, video_path, created_at')
+      .eq('workout_id', workout.id)
+      .order('created_at', { ascending: true })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) { console.error('Errore caricamento video esercizi:', error); return; }
+        const byExercise = {};
+        (data || []).forEach(row => { byExercise[row.exercise_id] = row; });
+        setExerciseVideos(byExercise);
+      });
+    return () => { cancelled = true; };
+  }, [workout?.id]);
+
   const [startedAt] = useState(Date.now());
   const [now, setNow] = useState(Date.now());
   const [running, setRunning] = useState(true);
@@ -1161,6 +1235,33 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel, recoveryS
   };
   const addSet = (exIdx) => setLogs(L => L.map((ex, i) => i !== exIdx ? ex : { ...ex, sets: [...ex.sets, { weight: ex.sets[ex.sets.length - 1]?.weight || '', reps: '', done: false }] }));
   const removeSet = (exIdx, setIdx) => setLogs(L => L.map((ex, i) => i !== exIdx ? ex : { ...ex, sets: ex.sets.filter((_, j) => j !== setIdx) }));
+
+  const [videoUploading, setVideoUploading] = useState(null); // exercise_id in caricamento, o null
+  const uploadExerciseVideo = async (exerciseId, exerciseName, file) => {
+    if (!file || !profile?.id || !workout?.id) return;
+    setVideoUploading(exerciseId);
+    try {
+      const ext = (file.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+      const path = `${profile.id}/${workout.id}/${exerciseId}-${Date.now()}.${ext}`;
+      const { error: upErr } = await supabase.storage.from('exercise-videos').upload(path, file, { upsert: true, contentType: file.type || 'video/mp4' });
+      if (upErr) throw upErr;
+      const { data: row, error: insErr } = await supabase.from('exercise_videos').insert({
+        athlete_id: profile.id,
+        coach_id: profile.coach_id,
+        workout_id: workout.id,
+        exercise_id: exerciseId,
+        exercise_name: exerciseName,
+        video_path: path,
+      }).select('id, exercise_id, video_path, created_at').single();
+      if (insErr) throw insErr;
+      setExerciseVideos(v => ({ ...v, [exerciseId]: row }));
+    } catch (e) {
+      console.error('Errore caricamento video esercizio:', e);
+      alert('Errore durante il caricamento del video, riprova.');
+    } finally {
+      setVideoUploading(null);
+    }
+  };
 
   const totalSets = logs.reduce((a, e) => a + e.sets.length, 0);
   const doneSets = logs.reduce((a, e) => a + e.sets.filter(s => s.done).length, 0);
@@ -1272,6 +1373,15 @@ function WorkoutSession({ workout, previousSessions, onSave, onCancel, recoveryS
                 <div style={{ fontSize: '12px', color: '#71717a', marginBottom: '10px' }}>
                   Obiettivo: {ex.targetReps || '–'} rip. · Recupero {ex.targetRest || '–'}
                 </div>
+                {flatExercises[exIdx]?.id && (
+                  <ExerciseVideoBlock
+                    exerciseId={flatExercises[exIdx].id}
+                    exerciseName={ex.name}
+                    existingVideo={exerciseVideos[flatExercises[exIdx].id]}
+                    uploading={videoUploading}
+                    onUpload={uploadExerciseVideo}
+                  />
+                )}
                 {(() => {
                   const occurrence = flatExercises[exIdx]?._occurrence || 0;
                   const prevExLog = findLoggedExercise(lastSession?.exerciseLogs, ex.name, exIdx, occurrence);

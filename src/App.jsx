@@ -129,6 +129,7 @@ const loadData = async () => {
       if (!d.messages) d.messages = {}; // { clientId: [{id, from, text, time, read}] }
       if (!d.checkIns) d.checkIns = {}; // { clientId: [{id, date, mood, energy, soreness, sleep, notes}] }
       if (!d.notifications) d.notifications = []; // [{id, type, clientId, text, time, read}]
+      if (!d.exerciseVideos) d.exerciseVideos = {}; // { clientId: [{id, exercise_id, exercise_name, video_path, created_at, reviewed_at}] }
       return d;
     }
   } catch (e) { console.error('Load error:', e); }
@@ -136,7 +137,7 @@ const loadData = async () => {
     clients: [], measurements: {}, workouts: {}, sessions: {},
     foods: FOODS_SEED, exerciseLibrary: EXERCISES_SEED,
     nutritionLog: {}, nutritionTargets: {},
-    messages: {}, checkIns: {}, notifications: [],
+    messages: {}, checkIns: {}, notifications: [], exerciseVideos: {},
   };
 };
 
@@ -600,6 +601,31 @@ useEffect(() => {
         const athleteId = payload.new?.athlete_id ?? payload.old?.athlete_id;
         if (athleteId && !clientIdsRef.current.has(athleteId)) return;
         loadCheckIns();
+      })
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, []);
+
+  // ---- Video di esecuzione caricati dai clienti (Supabase, realtime, sola lettura per il coach) ----
+  useEffect(() => {
+    const loadExerciseVideos = async () => {
+      const { data: rows, error } = await supabase.from('exercise_videos').select('*').order('created_at', { ascending: true });
+      if (error) { console.error('Errore caricamento video esercizi:', error); return; }
+      const grouped = {};
+      (rows || []).forEach(row => {
+        if (!grouped[row.athlete_id]) grouped[row.athlete_id] = [];
+        grouped[row.athlete_id].push(row);
+      });
+      setData(d => ({ ...d, exerciseVideos: grouped }));
+    };
+    loadExerciseVideos();
+
+    const channel = supabase
+      .channel('realtime-exercise-videos')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'exercise_videos' }, (payload) => {
+        const athleteId = payload.new?.athlete_id ?? payload.old?.athlete_id;
+        if (athleteId && !clientIdsRef.current.has(athleteId)) return;
+        loadExerciseVideos();
       })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
@@ -1091,6 +1117,22 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
     }));
   };
 
+  // Segna come vista una singola submission video (chiamata quando il coach avvia la riproduzione):
+  // aggiornamento ottimistico, l'eventuale fallimento silenzioso al prossimo refresh realtime viene
+  // comunque ricaricato dalla tabella, quindi non serve un rollback esplicito qui.
+  const markVideoReviewed = async (athleteId, videoId) => {
+    const reviewedAt = new Date().toISOString();
+    setData(d => ({
+      ...d,
+      exerciseVideos: {
+        ...d.exerciseVideos,
+        [athleteId]: (d.exerciseVideos[athleteId] || []).map(v => v.id === videoId ? { ...v, reviewed_at: reviewedAt } : v),
+      },
+    }));
+    const { error } = await supabase.from('exercise_videos').update({ reviewed_at: reviewedAt }).eq('id', videoId);
+    if (error) console.error('Errore conferma visione video:', error);
+  };
+
   // ---- Exercise library mutators ----
   const addLibraryExercise = async (e) => {
     if (!coachId) return;
@@ -1222,6 +1264,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             sessions={data.sessions}
             messages={data.messages}
             checkIns={data.checkIns}
+            exerciseVideos={data.exerciseVideos}
             search={search}
             setSearch={setSearch}
             onOpen={(id) => setView({ name: 'client', clientId: id })}
@@ -1260,6 +1303,8 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
             nutritionTargets={data.nutritionTargets[currentClient.id]}
             foods={data.foods}
             checkIns={data.checkIns}
+            exerciseVideos={data.exerciseVideos}
+            onMarkVideoReviewed={(videoId) => markVideoReviewed(currentClient.id, videoId)}
             onEdit={() => setView({ name: 'editClient', clientId: currentClient.id })}
             onDelete={async () => { if (confirm(`Eliminare ${currentClient.name}? L'operazione è permanente e cancellerà anche le sue misurazioni e schede.`)) { await deleteClient(currentClient.id); setView({ name: 'home' }); } }}
             onNewMeasurement={() => setView({ name: 'newMeasurement', clientId: currentClient.id })}
@@ -1388,7 +1433,7 @@ const deleteSession = async (clientId, workoutId, sessionId) => {
   }
             
   // ----------- HOME VIEW -----------
-function HomeView({ clients, measurements, workouts, sessions, messages, checkIns, search, setSearch, onOpen, onAdd, onOpenMessages, onOpenCheckIns, onOpenAnalytics }) {
+function HomeView({ clients, measurements, workouts, sessions, messages, checkIns, exerciseVideos, search, setSearch, onOpen, onAdd, onOpenMessages, onOpenCheckIns, onOpenAnalytics }) {
   const [tipoFilter, setTipoFilter] = useState('all');
 
   // Compute notifications
@@ -1457,6 +1502,16 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
       return !list.some(ci => weekKey(ci.date) === thisWeek);
     });
   }, [clients, checkIns]);
+
+  // Clienti con almeno un video di esecuzione caricato e non ancora rivisto (reviewed_at nullo)
+  const clientsWithNewVideos = useMemo(() => {
+    return clients.filter(c => (exerciseVideos?.[c.id] || []).some(v => !v.reviewed_at));
+  }, [clients, exerciseVideos]);
+  const newVideosCount = useMemo(() => {
+    let count = 0;
+    Object.values(exerciseVideos || {}).forEach(list => { count += (list || []).filter(v => !v.reviewed_at).length; });
+    return count;
+  }, [exerciseVideos]);
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -1629,6 +1684,19 @@ function HomeView({ clients, measurements, workouts, sessions, messages, checkIn
             <div className="text-purple-300/70 text-[11px]">
               {missingCheckIns.slice(0, 3).map(c => <div key={c.id}>{c.name} {c.surname}</div>)}
               {missingCheckIns.length > 3 && <div>...e altri {missingCheckIns.length - 3}</div>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {clientsWithNewVideos.length > 0 && (
+        <div className="bg-pink-500/10 border border-pink-500/30 rounded-xl p-3 mb-4 flex items-start gap-2.5">
+          <Video className="w-4 h-4 text-pink-400 mt-0.5 shrink-0" />
+          <div className="flex-1 text-xs">
+            <div className="font-bold text-pink-300 mb-1">{newVideosCount} {newVideosCount === 1 ? 'video da rivedere' : 'video da rivedere'}</div>
+            <div className="text-pink-300/70 text-[11px]">
+              {clientsWithNewVideos.slice(0, 3).map(c => <div key={c.id}>{c.name} {c.surname}</div>)}
+              {clientsWithNewVideos.length > 3 && <div>...e altri {clientsWithNewVideos.length - 3}</div>}
             </div>
           </div>
         </div>
@@ -1967,11 +2035,55 @@ export function Field({ label, value, onChange, type = 'text', placeholder, text
   );
 }
 
+// Video dell'esecuzione del cliente per un esercizio, lato coach: recupera l'URL firmato solo
+// quando il blocco è effettivamente a schermo (bucket privato), e segna il video come rivisto
+// al primo avvio della riproduzione, non solo al montaggio del componente.
+function CoachExerciseVideoPlayer({ video, onMarkReviewed }) {
+  const [signedUrl, setSignedUrl] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    supabase.storage.from('exercise-videos').createSignedUrl(video.video_path, 3600).then(({ data, error }) => {
+      if (cancelled) return;
+      if (error) { console.error('Errore URL video cliente:', error); return; }
+      setSignedUrl(data?.signedUrl || null);
+    });
+    return () => { cancelled = true; };
+  }, [video.video_path]);
+  const markedRef = useRef(false);
+  const handlePlay = () => {
+    if (markedRef.current || video.reviewed_at) return;
+    markedRef.current = true;
+    onMarkReviewed(video.id);
+  };
+  if (!signedUrl) return null;
+  return (
+    <div className="border-t border-zinc-800 bg-zinc-950">
+      <div className="px-4 pt-3 flex items-center gap-2">
+        <Video className="w-3.5 h-3.5 text-pink-400" />
+        <span className="text-[10px] uppercase tracking-wider text-pink-400 font-bold">Video del cliente</span>
+        {!video.reviewed_at && <span className="w-1.5 h-1.5 rounded-full bg-pink-500" />}
+      </div>
+      <video src={signedUrl} controls onPlay={handlePlay} className="w-full bg-black mt-2" />
+    </div>
+  );
+}
+
 // ---------- CLIENT VIEW (with tabs) ----------
-function ClientView({ client, measurements, workouts, sessions, nutritionTargets, checkIns, foods, onEdit, onDelete, onNewMeasurement, onDeleteMeasurement, onEditMeasurement, onNewWorkout, onOpenWorkout, onEditWorkout, onDeleteWorkout, onSetTargets, onManageFoods, onSetGoalConfirmed }) {
+function ClientView({ client, measurements, workouts, sessions, nutritionTargets, checkIns, exerciseVideos, onMarkVideoReviewed, foods, onEdit, onDelete, onNewMeasurement, onDeleteMeasurement, onEditMeasurement, onNewWorkout, onOpenWorkout, onEditWorkout, onDeleteWorkout, onSetTargets, onManageFoods, onSetGoalConfirmed }) {
   const [tab, setTab] = useState('overview');
   const sortedMeas = useMemo(() => [...measurements].sort((a, b) => new Date(a.date) - new Date(b.date)), [measurements]);
   const latest = sortedMeas[sortedMeas.length - 1];
+  // Ultimo video caricato dal cliente per ciascun esercizio (per exercise_id): stesso criterio
+  // "solo l'ultimo" usato lato cliente in AthleteView, per restare coerenti tra le due viste.
+  const clientVideosByExerciseId = useMemo(() => {
+    const list = exerciseVideos?.[client.id] || [];
+    const byExercise = {};
+    list.forEach(v => {
+      const existing = byExercise[v.exercise_id];
+      if (!existing || new Date(v.created_at) > new Date(existing.created_at)) byExercise[v.exercise_id] = v;
+    });
+    return byExercise;
+  }, [exerciseVideos, client.id]);
 
   return (
     <div>
@@ -3418,6 +3530,12 @@ function WorkoutView({ workout, sessions, onEdit, onBack, onStart, onDeleteSessi
                       <a href={video.embed} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-4 py-3 bg-zinc-800 text-red-500 text-sm border-t border-zinc-800">
                         <Play className="w-4 h-4" /> Apri video esterno
                       </a>
+                    )}
+                    {e.id && clientVideosByExerciseId[e.id] && (
+                      <CoachExerciseVideoPlayer
+                        video={clientVideosByExerciseId[e.id]}
+                        onMarkReviewed={onMarkVideoReviewed}
+                      />
                     )}
                   </div>
                 );
